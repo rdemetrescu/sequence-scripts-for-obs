@@ -1,0 +1,29 @@
+# On a tag v1.2.0: checks, writes the version into the scripts and creates the
+# Release with the two .lua files and the notes of CHANGELOG.md's [1.2.0] section
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tools/sync.py --check
+      - name: Release notes
+        run: python3 tools/release_notes.py "${GITHUB_REF_NAME#v}" > notes.md
+      - name: Version in the scripts
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          for f in sequence-to-scenes.lua sequence-to-sources.lua; do
+            sed -i "s/^local VERSION = \"dev\"/local VERSION = \"$version\"/" "$f"
+            grep -q "^local VERSION = \"$version\"" "$f"
+          done
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create "$GITHUB_REF_NAME" sequence-to-scenes.lua sequence-to-sources.lua
+          --title "$GITHUB_REF_NAME" --notes-file notes.md

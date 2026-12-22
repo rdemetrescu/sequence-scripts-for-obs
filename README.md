@@ -11,6 +11,9 @@ They are independent; load only the one you will use (or both):
 | [`sequence-to-scenes.lua`](#one-scene-per-item) | Creates one **scene** per file. |
 | [`sequence-to-sources.lua`](#one-source-per-item) | Creates one **source** per file, all in the same scene. |
 
+To put a scene straight into Program with a hotkey, without touching the preview, see
+[Direct to Program](https://github.com/rdemetrescu/obs-direct-to-program).
+
 ## Contents
 
 - [Which style to choose?](#which-style-to-choose)
@@ -26,6 +29,7 @@ They are independent; load only the one you will use (or both):
 - [Where to see the log](#where-to-see-the-log)
 - [Common messages](#common-messages)
 - [Credits](#credits)
+- [Development](#development)
 
 ## Which style to choose?
 
@@ -191,9 +195,6 @@ To clear the trail:
 - **With sources**, you can also turn off the eye of the only visible item of the
   sequence.
 
-Using both scripts? You can give both "clear trail" hotkeys the same key. OBS shows
-a duplicate-hotkey warning, but runs both.
-
 Whatever is on air keeps its 🔴 after clearing. The trail also restarts when you
 generate again, when you turn the option off and when you reopen OBS.
 
@@ -309,17 +310,31 @@ the script does not touch scenes it did not create.
 
 In **Settings → Hotkeys**, type `Sequence to Scenes` in the filter. Besides
 `clear trail`, there are `generate scenes` and `delete created scenes`. No key comes
-set: choose a combination that is hard to press by accident (e.g.
-Ctrl + Shift + Alt + a letter).
+set: choose a combination that is hard to press by accident.
 
 - By default they act only on the sequence of the **preview scene**: its base scene or
-  any scene generated from it (`Talk 05` acts on `Talk`). With the option
+  any scene generated from it (`Talk 05` acts on `Talk`). Outside Studio Mode, Delete
+  uses the selected scene. With the option
   **Generate/Delete hotkeys act on** set to *All listed sequences*, they act like the
   buttons.
 - If the preview scene is not part of any listed sequence, nothing happens; the log
   says so.
 - The same safeguards as the buttons apply (nothing on air is changed, Studio Mode is
   needed to generate).
+- Some combinations already belong to OBS, such as Ctrl + Shift + C (copy filters). On
+  Linux with Wayland, the script's hotkey does not respond while the OBS one is active
+  (here, with a source that has a filter selected); on Windows and on Linux with X11,
+  both act.
+- On **Linux with Wayland**, hotkeys (of any script) only work with the OBS window
+  focused.
+
+#### Same keys in both scripts
+
+With both scripts loaded, you can give the same key to their **delete** hotkeys, and to
+their **clear trail** ones. OBS shows a duplicate-hotkey warning, but runs both. Each
+script writes its own line in the log, even with nothing to do (`0 sources deleted.`);
+the name at the start of the line tells which one it is. Use different keys to
+**generate**, or both will create their items.
 
 ### Renaming the base scene
 
@@ -337,8 +352,10 @@ The created scenes are renamed along: `Slide 01` → `Talk 01` takes `Slide 02` 
   yet, wrong path), or if the numbering jumps too far, the sequence is not changed.
 - If there is a scene with the sequence's name that was not created by the script, or
   if a name to create is taken, the sequence is not changed.
+- If a created scene is inside another scene of yours, the sequence is not changed: it
+  would vanish from there.
 - Item sources created by the script that were left without a scene are deleted when
-  generating.
+  generating and when deleting.
 - If you used a created slide's item in another scene of yours, it is not deleted from
   there.
 - An error in one sequence does not stop the others.
@@ -406,11 +423,16 @@ Logo
 1. Add the scene name to the [script's list](#the-scripts-scene-list) (once).
 2. Point the reference to the first file of the sequence and click
    **✨ Generate all sources of the sequences**. When the files change, repeat: the sources
-   created before are deleted and recreated. The scene cannot be on air.
+   created before are deleted and recreated. No item from 2 on can be on air; item 1
+   can.
 3. To clean everything, use **❌ Delete created sources (from 2 on)**: it removes the
    sources created by the script in the listed scenes. The reference stays.
 4. **🧹 Clear trail** removes the [trail](#trail) marks, except the one of the item
    on air.
+
+> ⚠️ **Outside Studio Mode**, the item on air is only protected while streaming,
+> recording or using the virtual camera. If you only show the scene on a projector,
+> Generate and Delete go back to item 1. Turn on Studio Mode to have the protection.
 
 Generate and Delete also have hotkeys (`Sequence to Sources: generate sources` and
 `delete created sources`), with no key set by default. They act only on the
@@ -439,26 +461,20 @@ hotkeys, type `Sequence to Sources` in the filter of **Settings → Hotkeys**.
   list. If an item moves out of place in the list, it is still shown in its turn;
   **✨ Generate** puts the list back in order.
 
-#### Which keys to use
+#### About the keys
 
-Use **Ctrl + ←** (previous) and **Ctrl + →** (next). In the tests, they worked with
-the focus anywhere in OBS (scene list, source list or preview), without changing
-anything else. **Alt + ← / →** also worked.
+Choose the keys you prefer and test them on your system before the event. Some already
+do something in OBS:
 
-Avoid the keys that OBS or its lists already use. With those, the key does two
-things:
+- **Arrows, Page Up and Page Down** move the selection in the focused list; in the scene
+  list, they change the preview scene. Ctrl + ↑ / ↓ changes the order of the selected
+  source.
+- After you click an item's **eye or padlock**, that button keeps the focus: the arrows,
+  even with Ctrl, jump between the buttons, and the space bar turns the item on or off.
+  Click the name of a source or scene to get out of there.
 
-| Keys | What else happens |
-|---|---|
-| **Ctrl + ↑ / ↓** | In the source list, moves the selected source up or down: the item gets out of order. |
-| Alt or Shift + ↑ / ↓, arrows alone | Change the selection in the lists; in the scene list, they **change the preview scene**. |
-| Page Up / Page Down | Jump several rows in the focused list. |
-| Shift + ← / → | Do not work with the focus on the preview. |
-
-The F keys (F7, F8…) are also safe.
-
-OBS hotkeys only work with its window focused on Linux with Wayland. The tests were
-done on OBS 33 on Linux; check on your system before the event.
+See also the notes on OBS's own combinations, Wayland and using the same key in both
+scripts, in [Hotkeys for Generate and Delete](#hotkeys-for-generate-and-delete).
 
 Holding a key down advances only one item: OBS does not repeat hotkeys.
 
@@ -492,10 +508,11 @@ sources script.
 | The reference file is not in the folder | Copy the files before generating, or fix the item's path. |
 | Folder does not exist | Check the path of the reference item. |
 | The numbering jumps too far up to '…' | Remove from the folder the file that is not part of the sequence. |
-| 'Slide 05' is on air / The scene is on air | Put another scene in Program and try again. |
+| 'Slide 05' is on air / '05 - slides' is on air | Put scene 1 (the base scene) or item 1, or another scene, in Program and try again. |
 | These scenes have the sequence's name but were not created by this script | Scenes made by hand. Rename or delete them. |
 | A scene or source already exists with the name of … | Rename or delete whatever is taking the name. In the sources script, it may be the same text used in two references. |
 | The source '…', created by this script, is also in the scene '…' | Remove the source from that other scene. |
+| The scene '…', created by this script, is inside the scene '…' | Remove the created scene from that other scene. |
 | 'Slide 08 🚨🚨🚨' was created without a file | Repeated or missing number in the folder. Fix it and generate again. |
 | The preview scene is not part of any listed sequence / The preview scene is not in the list | A Generate or Delete hotkey acts only on the preview scene. Select a scene of the list in the preview, or set the hotkeys to act on all. |
 
@@ -507,3 +524,32 @@ on Exeldro's *source toggler*. That script shows one source at a time among all 
 scene's or of an OBS group's; the idea of using groups also came from it. This one
 goes only through the reference item and the sources created from it, loose in the
 scene or in a group.
+
+## Development
+
+The two scripts are single files, ready to load in OBS, but part of them is built:
+
+```
+common/shared.lua     code shared by both scripts
+locale/en-US.ini      texts, one file per language: [shared] goes into both
+locale/pt-BR.ini      scripts, and each script has its own section
+tools/sync.py         copies common/ and locale/ into the scripts
+```
+
+Code that is the same in both scripts goes in `common/shared.lua`, never repeated in
+each one. Functions that are only similar, with logic of their own, may stay separate.
+
+The copied parts sit between `-- >>> BEGIN` and `-- <<< END` marks: do not edit them
+in the scripts. After changing `common/` or `locale/`, run:
+
+```
+python3 tools/sync.py           # updates the scripts
+python3 tools/sync.py --check   # only checks (also run on every push)
+```
+
+and click **↻ (Reload Scripts)** in OBS. The check also reports texts missing in a
+language and `%s` that differ between languages.
+
+To release a version, add its section to `CHANGELOG.md` (`## [1.2.0] - date`), then
+tag it (`git tag v1.2.0`) and push the tag. The Release workflow writes the version
+into the scripts and publishes them with the changelog notes.

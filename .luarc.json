@@ -1,0 +1,14 @@
+{
+  "$schema": "https://raw.githubusercontent.com/LuaLS/vscode-lua/master/setting/schema.json",
+  "runtime.version": "LuaJIT",
+  "diagnostics.globals": [
+    "obslua",
+    "script_description",
+    "script_defaults",
+    "script_properties",
+    "script_load",
+    "script_unload",
+    "script_update",
+    "script_save"
+  ]
+}

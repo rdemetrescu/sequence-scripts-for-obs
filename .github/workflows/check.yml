@@ -1,0 +1,9 @@
+# On every push and pull request: the scripts must match common/ and locale/
+name: Check
+on: [push, pull_request]
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tools/sync.py --check
