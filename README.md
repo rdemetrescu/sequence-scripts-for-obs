@@ -4,7 +4,30 @@ Two Lua scripts for **OBS Studio 30+** that build sequences from numbered files
 (`Slide1.JPG`, `Slide2.JPG`, …): you point to the first one, click a button, and the
 script creates the rest.
 
-They are independent; load only the one you will use (or both):
+**The problem.** You have a PowerPoint talk to show in OBS, exported as images:
+`Slide1.JPG`, `Slide2.JPG`, … `Slide40.JPG`. And the slide is rarely alone on the
+screen: the same scene has the speaker's camera, the audio from the mixer, a banner, the
+event's logo, each in its place and size.
+
+To choose and check each slide before it goes on air, each one needs its own scene or
+source. By hand, that means repeating the same steps 40 times: duplicate, pick the
+file, type the name, check that nothing moved. Then the speaker sends a new version
+with three more slides, or someone asks for a bigger camera, and you go through the
+scenes again, often shortly before the event starts.
+
+**The solution.** Set up only the first slide, with everything around it. The script
+finds the other files in the folder and creates the remaining scenes or sources, named,
+in order and with the slide in the same position and size. The camera, the audio and
+the banner are not multiplied: every slide uses the same ones.
+
+Did the slides or the layout change? Update the first one and click the same button:
+the sequence is rebuilt. During the event, marks in the names show which item is on air
+and which ones were shown last, so you don't lose your place.
+
+It also works with numbered videos (`Clip1.mp4`, `Clip2.mp4`, …).
+
+There are two scripts, one for each way of working. They are independent; load only the
+one you will use (or both):
 
 | Script | What it does |
 |---|---|
