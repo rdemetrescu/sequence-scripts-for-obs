@@ -12,7 +12,9 @@ They are independent; load only the one you will use (or both):
 | [`sequence-to-sources.lua`](#one-source-per-item) | Creates one **source** per file, all in the same scene. |
 
 To put a scene straight into Program with a hotkey, without touching the preview, see
-[Direct to Program](https://github.com/rdemetrescu/obs-direct-to-program).
+[Direct to Program](https://github.com/rdemetrescu/direct-to-program-for-obs).
+
+This is an independent project, not affiliated with or endorsed by the OBS Project.
 
 ## Contents
 
@@ -28,7 +30,9 @@ To put a scene straight into Program with a hotkey, without touching the preview
 - [One source per item](#one-source-per-item)
 - [Where to see the log](#where-to-see-the-log)
 - [Common messages](#common-messages)
+- [Reporting bugs](#reporting-bugs)
 - [Credits](#credits)
+- [Use of AI](#use-of-ai)
 - [Development](#development)
 
 ## Which style to choose?
@@ -516,6 +520,12 @@ sources script.
 | 'Slide 08 🚨🚨🚨' was created without a file | Repeated or missing number in the folder. Fix it and generate again. |
 | The preview scene is not part of any listed sequence / The preview scene is not in the list | A Generate or Delete hotkey acts only on the preview scene. Select a scene of the list in the preview, or set the hotkeys to act on all. |
 
+## Reporting bugs
+
+Open an [issue](https://github.com/rdemetrescu/sequence-scripts-for-obs/issues) with what you did, what
+you expected and what happened. Include the OBS version, the operating system and the
+messages from the [log](#where-to-see-the-log).
+
 ## Credits
 
 The previous/next navigation of `sequence-to-sources.lua` was inspired by
@@ -524,6 +534,12 @@ on Exeldro's *source toggler*. That script shows one source at a time among all 
 scene's or of an OBS group's; the idea of using groups also came from it. This one
 goes only through the reference item and the sources created from it, loose in the
 scene or in a group.
+
+## Use of AI
+
+These scripts were developed with the help of Claude (Anthropic), which wrote much of the
+code, tests and documentation. The author defined the features and behavior and
+tested the scripts in OBS Studio.
 
 ## Development
 

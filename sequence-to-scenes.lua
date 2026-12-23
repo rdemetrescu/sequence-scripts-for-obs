@@ -78,7 +78,7 @@ screen, on all listed sequences; the buttons always act on all. The same protect
 apply.
 
 Hotkeys to put a scene straight into Program are a separate script, Direct to
-Program: https://github.com/rdemetrescu/obs-direct-to-program
+Program: https://github.com/rdemetrescu/direct-to-program-for-obs
 
 Requirements: OBS 30+ and Studio Mode on (the script uses the preview to place
 the scenes, without touching what is on air).

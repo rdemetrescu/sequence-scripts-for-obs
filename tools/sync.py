@@ -3,7 +3,7 @@
 
 Copies the texts of locale/*.ini (and, if SHARED_FILE is set, common code) into each
 script of SCRIPTS, between its BEGIN/END marks, and checks the texts. The same file
-serves obs-sequence-scripts and obs-direct-to-program: only the settings below change.
+serves sequence-scripts-for-obs and direct-to-program-for-obs: only the settings below change.
 
     python3 tools/sync.py           updates the scripts
     python3 tools/sync.py --check   changes nothing; fails if a script is out of
