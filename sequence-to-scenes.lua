@@ -1574,8 +1574,9 @@ local function generate(seqs)
 end
 
 -- Deletes the scenes 02+ created by the script in the sequences of `seqs` (default:
--- all listed), without recreating them
-local function delete_created(seqs)
+-- all listed), without recreating them. `quiet`: says nothing about a sequence with
+-- nothing to delete.
+local function delete_created(seqs, quiet)
     if #cfg.sequences == 0 then
         log(obs.LOG_ERROR, nil, MSG.no_sequences)
         return false
@@ -1601,7 +1602,9 @@ local function delete_created(seqs)
         else
             remove_scenes(names)
             trails[seq.base_scene] = nil
-            log(obs.LOG_INFO, seq.base_scene, MSG.deleted:format(#names))
+            if #names > 0 or not quiet then
+                log(obs.LOG_INFO, seq.base_scene, MSG.deleted:format(#names))
+            end
         end
     end
     delete_orphan_items()
@@ -1615,7 +1618,8 @@ end
 
 -- Runs the action of a hotkey on the sequence of the preview scene (a base scene or
 -- one generated from it; outside Studio Mode, the selected scene) or, depending on the
--- option, on all of them
+-- option, on all of them. The other sequence script may share the delete key: whoever
+-- has nothing to delete stays silent, so that only the one that acted (or refused) speaks.
 local function run_action(action)
     local studio = obs.obs_frontend_preview_program_mode_active()
     if action == "generate" and not studio then
@@ -1631,11 +1635,13 @@ local function run_action(action)
             if seq.base_scene == base then seqs = { seq } end
         end
         if #seqs == 0 then
-            log(obs.LOG_INFO, name ~= "" and name or nil, MSG.not_focused)
+            if action ~= "delete" then
+                log(obs.LOG_INFO, name ~= "" and name or nil, MSG.not_focused)
+            end
             return
         end
     end
-    if action == "generate" then generate(seqs) else delete_created(seqs) end
+    if action == "generate" then generate(seqs) else delete_created(seqs, true) end
 end
 
 local HOTKEYS = {

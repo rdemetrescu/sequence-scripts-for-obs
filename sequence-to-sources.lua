@@ -1397,7 +1397,8 @@ local function generate(names)
 end
 
 -- Deletes, without recreating, all sources created by the script in the scene
-local function delete_from_scene(scene_name)
+-- `quiet`: says nothing if there is nothing to delete
+local function delete_from_scene(scene_name, quiet)
     local scene_src = find_source(scene_name)
     local ok, err = pcall(function()
         local scene = scene_src and obs.obs_scene_from_source(scene_src)
@@ -1421,20 +1422,22 @@ local function delete_from_scene(scene_name)
         for_each_item_with_groups(scene, function(item, _, name)
             if visible_owners[name] then obs.obs_sceneitem_set_visible(item, true) end
         end)
-        log(obs.LOG_INFO, scene_name, MSG.deleted:format(total))
+        if total > 0 or not quiet then
+            log(obs.LOG_INFO, scene_name, MSG.deleted:format(total))
+        end
     end)
     if scene_src then obs.obs_source_release(scene_src) end
     if not ok then report(scene_name, err) end
 end
 
 -- Deletes the created sources of the scenes of `names` (default: all listed)
-local function delete_created(names)
+local function delete_created(names, quiet)
     if #cfg.scenes == 0 then
         log(obs.LOG_ERROR, nil, MSG.no_scenes)
         return false
     end
     clear_marks()
-    for _, name in ipairs(names or cfg.scenes) do delete_from_scene(name) end
+    for _, name in ipairs(names or cfg.scenes) do delete_from_scene(name, quiet) end
     return true
 end
 
@@ -1651,7 +1654,9 @@ local function on_event(event)
 end
 
 -- Runs the action of a hotkey on the preview scene (outside Studio Mode, the current
--- one) or, depending on the option, on all listed scenes
+-- one) or, depending on the option, on all listed scenes. The other sequence script may
+-- share the delete key: whoever has nothing to delete stays silent, so that only the one
+-- that acted (or refused) speaks.
 local function run_action(action)
     local names = cfg.scenes
     if cfg.scope ~= SCOPE_ALL then
@@ -1659,12 +1664,14 @@ local function run_action(action)
         local name = src and unmarked(obs.obs_source_get_name(src)) or ""
         if src then obs.obs_source_release(src) end
         if not in_list(name) then
-            log(obs.LOG_INFO, name ~= "" and name or nil, MSG.not_focused)
+            if action ~= "delete" then
+                log(obs.LOG_INFO, name ~= "" and name or nil, MSG.not_focused)
+            end
             return
         end
         names = { name }
     end
-    if action == "generate" then generate(names) else delete_created(names) end
+    if action == "generate" then generate(names) else delete_created(names, true) end
 end
 
 local HOTKEYS = {

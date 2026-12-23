@@ -344,8 +344,8 @@ set: choose a combination that is hard to press by accident.
   uses the selected scene. With the option
   **Generate/Delete hotkeys act on** set to *All listed sequences*, they act like the
   buttons.
-- If the preview scene is not part of any listed sequence, nothing happens; the log
-  says so.
+- If the preview scene is not part of any listed sequence, nothing happens; when
+  generating, the log says so.
 - The same safeguards as the buttons apply (nothing on air is changed, Studio Mode is
   needed to generate).
 - Some combinations already belong to OBS, such as Ctrl + Shift + C (copy filters). On
@@ -358,10 +358,9 @@ set: choose a combination that is hard to press by accident.
 #### Same keys in both scripts
 
 With both scripts loaded, you can give the same key to their **delete** hotkeys, and to
-their **clear trail** ones. OBS shows a duplicate-hotkey warning, but runs both. Each
-script writes its own line in the log, even with nothing to do (`0 sources deleted.`);
-the name at the start of the line tells which one it is. Use different keys to
-**generate**, or both will create their items.
+their **clear trail** ones. OBS shows a duplicate-hotkey warning, but runs both. With the
+delete hotkey, only the script that has something to delete writes to the log. Use
+different keys to **generate**, or both will create their items.
 
 ### Renaming the base scene
 
@@ -465,7 +464,8 @@ Generate and Delete also have hotkeys (`Sequence to Sources: generate sources` a
 `delete created sources`), with no key set by default. They act only on the
 **preview scene** (outside Studio Mode, the selected one) or, with the option
 **Generate/Delete hotkeys act on** set to *All listed scenes*, on all of them, like the
-buttons. If the scene is not in the list, nothing happens; the log says so.
+buttons. If the scene is not in the list, nothing happens; when generating, the log says
+so.
 
 ### Previous / next item
 
@@ -541,7 +541,7 @@ sources script.
 | The source '…', created by this script, is also in the scene '…' | Remove the source from that other scene. |
 | The scene '…', created by this script, is inside the scene '…' | Remove the created scene from that other scene. |
 | 'Slide 08 🚨🚨🚨' was created without a file | Repeated or missing number in the folder. Fix it and generate again. |
-| The preview scene is not part of any listed sequence / The preview scene is not in the list | A Generate or Delete hotkey acts only on the preview scene. Select a scene of the list in the preview, or set the hotkeys to act on all. |
+| The preview scene is not part of any listed sequence / The preview scene is not in the list | The Generate hotkey acts only on the preview scene. Select a scene of the list in the preview, or set the hotkeys to act on all. The Delete hotkey says nothing in this case. |
 
 ## Reporting bugs
 
