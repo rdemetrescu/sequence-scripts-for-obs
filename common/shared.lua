@@ -3,9 +3,10 @@
 -- tools/sync.py copies this file into both scripts, so that each one is a single
 -- self-contained file. Edit it here, run tools/sync.py and reload the scripts.
 --
--- Depends on what each script defines before it: `obs`, LIST_KEY, the texts (LOCALES,
--- TEXTS and MSG, generated from locale/*.ini) and these texts of each script's own
--- section: list_label, trail_option, scope_preview and scope_all.
+-- Depends on what each script defines before it: `obs`, VERSION, LIST_KEY, `cfg`,
+-- `renaming`, the texts (LOCALES, TEXTS and MSG, generated from locale/*.ini) and these
+-- texts of each script's own section: description, list_label, trail_option, format_full,
+-- scope_preview and scope_all.
 -- ==========================================================================
 -- Alone, this file does not see those definitions nor who uses its functions:
 ---@diagnostic disable: undefined-global, unused-local, unused-function
@@ -318,15 +319,21 @@ end
 -- is here; to support another one, add an entry. The items of a sequence are all of
 -- the reference's type.
 --   file_key  setting that holds the file
+--   exts      extensions a sequence with descriptions in the file names may mix
 --   audio     the source has audio: the copies get the reference's audio settings
 --   check     (optional) f(settings) -> message if the reference cannot be used
 --   tip       (optional) f(settings) -> advice for the log, or nil
 -- --------------------------------------------------------------------------
 
 local KINDS = {
-    image_source = { file_key = "file" },
+    image_source = {
+        file_key = "file",
+        exts = " .bmp .gif .jpeg .jpg .jxr .png .psd .tga .webp ",
+    },
     ffmpeg_source = {   -- Media source (videos)
         file_key = "local_file",
+        exts = " .avi .flv .gif .m4v .mkv .mov .mp4 .mpeg .mpg .mxf .ts .webm .wmv "
+               .. ".aac .flac .m4a .mp3 .ogg .wav ",
         audio = true,
         check = function(s)
             if not obs.obs_data_get_bool(s, "is_local_file") then return MSG.media_not_local end
@@ -442,13 +449,129 @@ local function find_use(names, except)
     return used, where
 end
 
--- "01 - talk (REF)" -> "talk", 2 (text and number of digits);
--- names outside the pattern -> nil
+-- "01 - talk (REF)" -> "talk", 2 (text and number of digits); "01 - (REF)" and
+-- "01 (REF)" -> "", 2; names outside the pattern -> nil
 local function parse_reference(name)
     local digits, text = unmarked(name):match("^%s*(0*1)%s*%-%s*(.-)%s*%([Rr][Ee][Ff]%)%s*$")
-    if not digits or text == "" then return nil end
+    if not digits then
+        digits, text = unmarked(name):match("^%s*(0*1)%s*%([Rr][Ee][Ff]%)%s*$"), ""
+    end
+    if not digits then return nil end
     return text, #digits
 end
+
+-- Private settings of a source: saved in the collection, invisible to the user, and
+-- they survive renames. Values are strings, whole numbers or booleans.
+local PRIVATE_SETTERS = { string = "obs_data_set_string", number = "obs_data_set_int",
+                          boolean = "obs_data_set_bool" }
+
+local function set_private(src, values)
+    local ps = obs.obs_source_get_private_settings(src)
+    for key, value in pairs(values) do obs[PRIVATE_SETTERS[type(value)]](ps, key, value) end
+    obs.obs_data_release(ps)
+end
+
+-- Value of a private setting, read by `getter` (default: a string). Without the setting:
+-- "", 0 or false.
+local function get_private(src, key, getter)
+    local ps = obs.obs_source_get_private_settings(src)
+    local value = (getter or obs.obs_data_get_string)(ps, key)
+    obs.obs_data_release(ps)
+    return value
+end
+
+-- Mark on the sources created by sequence-to-sources.lua: the name of their reference.
+-- sequence-to-scenes.lua also reads it, not to copy those sources to its scenes.
+local SOURCES_KEY = "sequence_to_sources_reference"
+
+-- The base scene and the reference may show the description of the first file in their
+-- names ("Talk" -> "Talk - Opening"). The name the user gave is kept in the private
+-- settings, which both sequence scripts read.
+local GIVEN_KEY, SHOWN_KEY = "sequence_given_name", "sequence_shown_name"
+
+-- The given name with the description of the first file (nil: the given name itself):
+--   "Talk"        -> "Talk - Opening"
+--   "1 - x (REF)" -> "1 - Opening - x (REF)"
+--   "1 - (REF)"   -> "1 - Opening (REF)"
+local function with_description(given, description)
+    if not description then return given end
+    local text = parse_reference(given)
+    if not text then return given .. " - " .. description end
+    local number, mark = given:match("^%s*(%d+)"), given:match("%b()%s*$")
+    if text ~= "" then description = description .. " - " .. text end
+    return number .. " - " .. description .. " " .. mark
+end
+
+-- The user renamed a source from `shown` (= with_description(given, ...)) to `name`: the
+-- new given name is `name` without the description, if it is still there.
+--   "Talk - Opening"        -> "Event - Opening"       gives "Event"
+--   "Talk - Opening"        -> "Talk - Start"          gives "Talk"
+--   "1 - Opening - x (REF)" -> "1 - Opening - y (REF)" gives "1 - y (REF)"
+local function without_description(name, given, shown)
+    local given_text, shown_text = parse_reference(given), parse_reference(shown)
+    if not (given_text and shown_text) then   -- a base scene
+        local start, ending = given .. " - ", shown:sub(#given + 1)
+        if name:sub(1, #start) == start then return given end
+        if #name > #ending and name:sub(-#ending) == ending then
+            return name:sub(1, -#ending - 1)
+        end
+        return name
+    end
+    local text, width = parse_reference(name)
+    if not text then return name end
+    local description = given_text == "" and shown_text or shown_text:sub(1, -#given_text - 4)
+    local number = string.format("%0" .. width .. "d - ", 1)
+    if text == description then return number .. "(REF)" end
+    local start = description .. " - "
+    if text:sub(1, #start) ~= start then return name end
+    return number .. text:sub(#start + 1) .. " (REF)"
+end
+
+-- Name the user gave to the source, without a mark. `name` (optional): use this one
+-- instead of its current name
+local function given_name(src, name)
+    name = name or unmarked(obs.obs_source_get_name(src))
+    local given, shown = get_private(src, GIVEN_KEY), get_private(src, SHOWN_KEY)
+    if given == "" then return name end
+    if name == shown then return given end
+    return without_description(name, given, shown)
+end
+
+-- Renames the source to `name`, keeping the given one. Returns the name it had.
+local function show_name(src, name)
+    local old, given = unmarked(obs.obs_source_get_name(src)), given_name(src)
+    if name == given then given = "" end   -- back to the given name: nothing to keep
+    if name ~= old then
+        local before = renaming
+        renaming = true
+        obs.obs_source_set_name(src, name)
+        renaming = before
+    end
+    set_private(src, { [GIVEN_KEY] = given, [SHOWN_KEY] = given ~= "" and name or "" })
+    return old
+end
+
+-- Fails if two of `names` (a list) are the same or if one of them is taken by something
+-- else in OBS, which would create "<name> 2". `going` = { [name] = true } of the ones
+-- that will be free by then.
+local function check_new_names(names, going)
+    local seen, repeated, taken = {}, {}, {}
+    for _, name in ipairs(names) do
+        if seen[name] == 1 then repeated[#repeated + 1] = name end
+        seen[name] = (seen[name] or 0) + 1
+        local src = seen[name] == 1 and not going[name] and obs.obs_get_source_by_name(name)
+        if src then
+            taken[#taken + 1] = name
+            obs.obs_source_release(src)
+        end
+    end
+    if #repeated > 0 then fail(MSG.repeated_names:format(table.concat(repeated, ", "))) end
+    if #taken > 0 then fail(MSG.names_taken:format(table.concat(taken, ", "))) end
+end
+
+-- In the name of the items created without a file: at the end of a scene's, after the
+-- number in a source's
+local PROBLEM_MARK = " 🚨🚨🚨"
 
 local function base_name(path)
     return path:match("([^/\\]+)$") or path
@@ -461,48 +584,130 @@ end
 
 local MAX_MISSING = 50   -- more gaps than this = stray file in the folder
 
--- From the reference file, returns files, problems, base:
---   files    = { [1] = path, [2] = path, ... } with no gaps; "" = item without a file
---   problems = { [k] = reason } of the items left without a file
--- The number of the reference file is the starting point (base):
---   Slide1.JPG  (base 1): item 1 = Slide1,  item 2 = Slide2,  ...
---   foobar-2.jpg (base 2): item 1 = foobar-2, item 2 = foobar-3, ...
--- Files numbered below the base are ignored (e.g. foobar-1.jpg).
--- When in doubt the item is left without a file, instead of guessing:
---   - repeated number (Slide8.JPG and Slide08.JPG);
---   - number missing in the middle of the sequence (14 exists, but not 13).
-local function list_files(ref_file)
-    local folder = ref_file:match("^(.*)[/\\][^/\\]+$")
-    local stem, ext = split_ext(base_name(ref_file))
-    local file_prefix, ref_num = stem:match("^(.-)(%d+)$")
-    if not folder or not file_prefix then
-        fail(MSG.bad_reference_file:format(ref_file))
-    end
-    local base = tonumber(ref_num)
+-- "03 - Kids team" -> 3, "Kids team"; "03" -> 3; other names -> nil
+local function parse_described(stem)
+    local digits, description = stem:match("^(%d+)[%s%._%-]+(.-)%s*$")
+    if description and description ~= "" then return tonumber(digits), description end
+    return tonumber(stem:match("^%d+$") or "")
+end
 
+-- Without a letter it is not a description (e.g. 20251221_153000.jpg)
+local function has_letter(text)
+    return text ~= nil and text:find("[^%d%s%p]") ~= nil
+end
+
+local function file_names(folder)
     local dir = obs.os_opendir(folder)
     if not dir then fail(MSG.missing_folder:format(folder)) end
-
-    local pattern = "^" .. escape_pattern(file_prefix:lower()) .. "(%d+)"
-                    .. escape_pattern(ext:lower()) .. "$"
-    local found, last, distinct = {}, 0, 0   -- [k] = { names with that number }
+    local names = {}
     local entry = obs.os_readdir(dir)
     while entry do
-        if not entry.directory then
-            local num = tonumber(entry.d_name:lower():match(pattern) or "")
-            if num and num >= base then
-                local k = num - base + 1
-                if not found[k] then
-                    found[k] = {}
-                    distinct = distinct + 1
-                end
-                table.insert(found[k], entry.d_name)
-                if k > last then last = k end
-            end
-        end
+        if not entry.directory then names[#names + 1] = entry.d_name end
         entry = obs.os_readdir(dir)
     end
     obs.os_closedir(dir)
+    return names
+end
+
+-- Groups the files by their number, starting from `base`:
+--   { base, found = { [k] = { names with that number } }, last = last k,
+--     distinct = how many different k }
+-- number_of(name) -> number of the file, or nil if it is not part of the sequence
+local function group_by_number(names, base, number_of)
+    local group = { base = base, found = {}, last = 0, distinct = 0 }
+    for _, name in ipairs(names) do
+        local number = number_of(name)
+        if number and number >= base then
+            local k = number - base + 1
+            if not group.found[k] then
+                group.found[k] = {}
+                group.distinct = group.distinct + 1
+            end
+            table.insert(group.found[k], name)
+            group.last = math.max(group.last, k)
+        end
+    end
+    return group
+end
+
+-- Files like Slide1.JPG, or nil if the reference's name does not end in a number.
+-- Space, "-" or "_" before the number are optional: Slide1 = Slide 1 = Slide-1.
+local function numbered_at_end(names, stem, ext)
+    local prefix, number = stem:match("^(.-)[%s_%-]*(%d+)$")
+    if not prefix then return nil end
+    -- Except after a digit, where a separator is needed: "Day1-1" -> not "Day12"
+    local separator = "[%s_%-]" .. (prefix:find("%d$") and "+" or "*")
+    local pattern = "^" .. escape_pattern(prefix:lower()) .. separator .. "(%d+)"
+                    .. escape_pattern(ext) .. "$"
+    return group_by_number(names, tonumber(number), function(name)
+        return tonumber(name:lower():match(pattern) or "")
+    end)
+end
+
+-- Files like "1 - Opening.mp4", or nil if the reference's name is not one.
+-- accepts(name): is the file of the type of the sequence?
+local function numbered_at_start(names, stem, accepts)
+    local base, description = parse_described(stem)
+    if not has_letter(description) then return nil end
+    return group_by_number(names, base, function(name)
+        return accepts(name) and parse_described((split_ext(name))) or nil
+    end)
+end
+
+-- Text for the log with the files numbered at the start that are not in `group`, or nil
+local function left_out(names, group, accepts)
+    local taken, others = {}, {}
+    for _, same_number in pairs(group.found) do
+        for _, name in ipairs(same_number) do taken[name] = true end
+    end
+    for _, name in ipairs(names) do
+        local _, description = parse_described((split_ext(name)))
+        if not taken[name] and accepts(name) and has_letter(description) then
+            others[#others + 1] = name
+        end
+    end
+    if #others == 0 then return nil end
+    table.sort(others)
+    local list = table.concat(others, ", ", 1, math.min(#others, 5))
+    return MSG.left_out:format(#others > 5 and list .. ", …" or list)
+end
+
+-- From the file and the kind of the reference, returns a table with:
+--   files         { [1] = path, [2] = path, ... } with no gaps; "" = item without a file
+--   problems      { [k] = reason } of the items left without a file
+--   base          number of the reference file, which is the starting point:
+--       Slide1.JPG      (base 1): item 1 = Slide1,   item 2 = Slide2,   ...
+--       foobar-2.jpg    (base 2): item 1 = foobar-2, item 2 = foobar-3, ...
+--       1 - Opening.mp4 (base 1): item 2 = "2 - Kids.mp4", item 3 = "3 - Teens.mov", ...
+--   described     the number is at the start of the names, as in the last example
+--   descriptions  { [k] = "Kids" }, only if described; the item may not have one
+--   left_out      warning for the log, or nil
+-- Files numbered below the base are ignored (e.g. foobar-1.jpg).
+-- "1 - Camp 2026.mp4" fits both patterns: the number at the end wins, unless no other
+-- file follows it. Leaving files out in silence would hide a mistake (two files with the
+-- same number at the start), so left_out reports them.
+-- When in doubt the item is left without a file, instead of guessing:
+--   - repeated number (Slide8.JPG and Slide08.JPG);
+--   - number missing in the middle of the sequence (14 exists, but not 13).
+local function list_files(ref_file, kind)
+    local folder = ref_file:match("^(.*)[/\\][^/\\]+$")
+    local stem, ext = split_ext(base_name(ref_file))
+    ext = ext:lower()
+    if not folder then fail(MSG.bad_reference_file:format(ref_file)) end
+
+    local function accepts(name)
+        local _, e = split_ext(name)
+        e = e:lower()
+        return e == ext or kind.exts:find(" " .. e .. " ", 1, true) ~= nil
+    end
+    local names = file_names(folder)
+    local group, described = numbered_at_end(names, stem, ext), false
+    local at_start = numbered_at_start(names, stem, accepts)
+    if at_start and (not group or (group.last <= 1 and at_start.last > 1)) then
+        group, described = at_start, true
+    end
+    if not group then fail(MSG.bad_reference_file:format(ref_file)) end
+    local found, last, base = group.found, group.last, group.base
 
     -- Safety: without the reference file itself (empty folder, files not copied
     -- yet, wrong path), nothing is touched.
@@ -512,25 +717,44 @@ local function list_files(ref_file)
 
     -- Safety: with purely numeric names (1.jpg, 2.jpg), a stray 20251221.jpg in
     -- the folder would become a sequence of millions of items.
-    if last - distinct > MAX_MISSING then
+    if last - group.distinct > MAX_MISSING then
         fail(MSG.numbering_gap:format(found[last][1]))
     end
 
-    local files, problems = { ref_file }, {}   -- item 1 is the reference itself
+    local files, problems, descriptions = { ref_file }, {}, {}   -- item 1 is the reference
     for k = 2, last do
-        local names = found[k]
-        if not names then
+        local same_number = found[k]
+        if not same_number then
             files[k] = ""
             problems[k] = MSG.missing_number:format(k + base - 1)
-        elseif #names > 1 then
-            table.sort(names)
+        elseif #same_number > 1 then
+            table.sort(same_number)
             files[k] = ""
-            problems[k] = MSG.same_number:format(table.concat(names, ", "))
+            problems[k] = MSG.same_number:format(table.concat(same_number, ", "))
         else
-            files[k] = folder .. "/" .. names[1]
+            files[k] = folder .. "/" .. same_number[1]
         end
     end
-    return files, problems, base
+    if described then
+        for k, file in ipairs(files) do
+            local _, description = parse_described((split_ext(base_name(file))))
+            descriptions[k] = description
+        end
+    end
+    return { files = files, problems = problems, base = base, described = described,
+             descriptions = descriptions,
+             left_out = at_start and not described and left_out(names, group, accepts) or nil }
+end
+
+-- Logs the result of generating a sequence: `msg` with how many items have no file, and
+-- the warnings about its files (see list_files) and its reference (see read_reference)
+local function log_result(context, msg, list, tip)
+    local without_file = 0
+    for _ in pairs(list.problems) do without_file = without_file + 1 end
+    if without_file > 0 then msg = msg .. MSG.summary_no_file:format(without_file) end
+    log(without_file > 0 and obs.LOG_WARNING or obs.LOG_INFO, context, msg .. ".")
+    if list.left_out then log(obs.LOG_WARNING, context, list.left_out) end
+    if tip then log(obs.LOG_INFO, context, tip) end
 end
 
 local function item_index(scene, target)
@@ -642,12 +866,41 @@ local function relabel_hotkeys(hotkeys)
     end
 end
 
+-- How the items of files named "<number> - <description>" are called; the others only
+-- have the number
+local FORMAT_KEY = "name_format"
+local FORMAT_FULL, FORMAT_NUMBER, FORMAT_DESCRIPTION = "full", "number", "label"
+
+-- Name of an item with a description. `full`: the name in the format FORMAT_FULL
+local function described_name(number, description, full)
+    if cfg.name_format == FORMAT_NUMBER then return number .. " - " .. description end
+    if cfg.name_format == FORMAT_DESCRIPTION then return description end
+    return full
+end
+
+-- add_own(format) (optional): adds the formats that only this script has
+local function draw_format_option(format, add_own)
+    obs.obs_property_set_description(format, MSG.format_label)
+    obs.obs_property_list_clear(format)
+    obs.obs_property_list_add_string(format, MSG.format_full, FORMAT_FULL)
+    if add_own then add_own(format) end
+    obs.obs_property_list_add_string(format, MSG.format_number, FORMAT_NUMBER)
+    obs.obs_property_list_add_string(format, MSG.format_name, FORMAT_DESCRIPTION)
+end
+
+local function add_format_option(props, add_own)
+    draw_format_option(obs.obs_properties_add_list(props, FORMAT_KEY, "",
+        obs.OBS_COMBO_TYPE_LIST, obs.OBS_COMBO_FORMAT_STRING), add_own)
+    redraw_with(FORMAT_KEY, function(format) draw_format_option(format, add_own) end)
+end
+
 -- What the Generate and Delete hotkeys act on (the buttons act on all)
 local SCOPE_KEY = "hotkey_scope"
 local SCOPE_PREVIEW, SCOPE_ALL = "preview", "all"
 
 local function draw_scope_option(scope)
     obs.obs_property_set_description(scope, MSG.scope_label)
+    obs.obs_property_set_long_description(scope, MSG.scope_tip)
     obs.obs_property_list_clear(scope)
     obs.obs_property_list_add_string(scope, MSG.scope_preview, SCOPE_PREVIEW)
     obs.obs_property_list_add_string(scope, MSG.scope_all, SCOPE_ALL)
@@ -675,4 +928,46 @@ local function take_action()
     local action = pending_action
     pending_action = nil
     return action
+end
+
+-- --------------------------------------------------------------------------
+-- Script life cycle: the part that is the same in both
+-- --------------------------------------------------------------------------
+
+function script_description()
+    return MSG.description .. "<br><small>" .. MSG.version:format(VERSION) .. "</small>"
+end
+
+local function set_common_defaults(settings)
+    obs.obs_data_set_default_bool(settings, TRAIL_KEY, true)
+    obs.obs_data_set_default_string(settings, SCOPE_KEY, SCOPE_PREVIEW)
+    obs.obs_data_set_default_string(settings, FORMAT_KEY, FORMAT_FULL)
+    obs.obs_data_set_default_string(settings, LANGUAGE_KEY, "auto")
+    set_language(obs.obs_data_get_string(settings, LANGUAGE_KEY))
+end
+
+-- Applies the options that both scripts have, and fixes the scene list, which each
+-- script reads afterwards
+local function apply_common_config(settings, hotkeys)
+    set_language(obs.obs_data_get_string(settings, LANGUAGE_KEY))
+    relabel_hotkeys(hotkeys)
+    fix_list(settings)
+    cfg.trail = obs.obs_data_get_bool(settings, TRAIL_KEY)
+    cfg.scope = obs.obs_data_get_string(settings, SCOPE_KEY)
+    cfg.name_format = obs.obs_data_get_string(settings, FORMAT_KEY)
+    if not cfg.trail then trails = {} end
+    in_program = nil   -- the list or the options may have changed
+end
+
+-- Is OBS about to remove all scenes (another collection, or closing)?
+local function is_leaving_collection(event)
+    return event == obs.OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGING
+        or event == obs.OBS_FRONTEND_EVENT_SCENE_COLLECTION_CLEANUP
+        or event == obs.OBS_FRONTEND_EVENT_EXIT
+        or event == obs.OBS_FRONTEND_EVENT_SCRIPTING_SHUTDOWN
+end
+
+local function is_collection_ready(event)
+    return event == obs.OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGED
+        or event == obs.OBS_FRONTEND_EVENT_FINISHED_LOADING
 end

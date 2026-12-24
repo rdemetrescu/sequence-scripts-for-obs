@@ -24,7 +24,8 @@ Did the slides or the layout change? Update the first one and click the same but
 the sequence is rebuilt. During the event, marks in the names show which item is on air
 and which ones were shown last, so you don't lose your place.
 
-It also works with numbered videos (`Clip1.mp4`, `Clip2.mp4`, …).
+It also works with numbered videos (`Clip1.mp4`, `Clip2.mp4`, …), and files that say what
+they are (`2 - Interview.mp4`) can give their names to the scenes or sources.
 
 There are two scripts, one for each way of working. They are independent; load only the
 one you will use (or both):
@@ -42,11 +43,11 @@ This is an independent project, not affiliated with or endorsed by the OBS Proje
 ## Contents
 
 - [Which style to choose?](#which-style-to-choose)
-- [The reference item](#the-reference-item)
 - [Requirements](#requirements)
 - [Installation](#installation)
-- [The script's scene list](#the-scripts-scene-list)
+- [The reference item](#the-reference-item)
 - [File names](#file-names)
+- [The script's scene list](#the-scripts-scene-list)
 - [Videos (Media source)](#videos-media-source)
 - [Marks in the name: trail and highlight](#marks-in-the-name-trail-and-highlight)
 - [One scene per item](#one-scene-per-item)
@@ -74,24 +75,6 @@ The same source scene works for both: a scene with any name you like (`Talk`)
 and, inside it, the reference item. To switch styles, click **❌ Delete…** in the
 old script and **✨** in the new one.
 
-## The reference item
-
-In both scripts, the first item of the sequence is recognized by the **source
-name**, in the pattern:
-
-```
-1 - text (REF)        e.g. 1 - news (REF),  01 - talk (REF)
-```
-
-- `1` or `01` sets whether the sequence gets leading zeros (`2` or `02`).
-- The text is free and identifies the sequence. Use a different one in each scene.
-- The source must be an **Image** source or a **Media** source (videos) pointing to
-  a file whose name ends in a number (`Slide1.JPG`, `Clip1.mp4`). All items of the
-  sequence are of the reference's type; see [Videos](#videos-media-source). It may
-  sit loose in the scene or inside an OBS group.
-- The names `2 - text`, `3 - text`… are reserved for the other items of the
-  sequence.
-
 ## Requirements
 
 - OBS Studio 30 or newer (Windows, Linux or macOS).
@@ -117,39 +100,57 @@ change the next time **Settings** is opened.
 **Before the first use**, back up your collection (**Scene Collection →
 Duplicate**) and test on the copy.
 
-## The script's scene list
+## The reference item
 
-Each script has its own list, on its screen, and only acts on the scenes in it, one
-per row. Use the list's own buttons to add (**+**), remove, edit and reorder, and
-type the name exactly as in the OBS scene list, with accents and upper/lower case.
+In both scripts, the first item of the sequence is recognized by the **source
+name**, in the pattern:
 
-If a name matches no scene, a ⚠️ warning shows right below the list. The row stays
-there, so you can fix it or create the scene later. The warning is checked when the
-list is edited and when the script is selected. A repeated scene leaves the list by
-itself, also with a warning.
+```
+1 - text (REF)        e.g. 1 - news (REF),  01 - talk (REF)
+```
 
-If you rename the scene in OBS, the list follows by itself. The Scripts window may
-keep showing the old name until you edit the list, select another script and come
-back, or reload the scripts; this does not affect how it works.
+- `1` or `01` sets whether the sequence gets leading zeros (`2` or `02`).
+- The text is free and identifies the sequence. Use a different one in each scene.
+- The text is optional, as in `1 - (REF)`, if the files already say what they are
+  (`1 - Opening.mp4`; see [Names from the files](#names-from-the-files)). The scenes script
+  never needs it; the sources script does for files like `Slide1.JPG`.
+- The source must be an **Image** source or a **Media** source (videos) pointing to
+  a file whose name ends or starts with a number (`Slide1.JPG`, `1 - Opening.mp4`); see
+  [File names](#file-names). All items of the sequence are of the reference's type; see
+  [Videos](#videos-media-source). It may sit loose in the scene or inside an OBS group.
+- The names `2 - text`, `3 - text`… are reserved for the other items of the
+  sequence.
 
 ## File names
 
-The script finds the folder and the pattern from the reference's file:
+The script finds the folder and the pattern from the reference's file. The number may be
+at the end or at the start of the name:
 
-```
-D:\Talks\Slide1.JPG  →  Slide2.JPG, Slide3.JPG, … Slide49.JPG
-```
+| | Number at the end | Number at the start |
+|---|---|---|
+| Example | `Slide1.JPG`, `Slide2.JPG`… | `1 - Opening.mp4`, `2 - Interview.mov`… |
+| Good for | Slides exported all at once | Files named by hand, each one different |
+| Rest of the name | Must be the same in all files | Free: it [names the scene or source](#names-from-the-files) |
+| Separator (space, `-` or `_`) | Optional, and may vary: `Slide1` = `Slide 1` = `Slide-1` | At least one, or a dot: `3 Final`, `3-Final`, `3_Final`, `3. Final` |
+| Extension | The same as the reference's | Any video or, with an Image reference, any image |
 
-- Same prefix and same extension as the reference's file (case does not matter:
-  `.JPG` = `.jpg`).
+In both:
+
+- Case does not matter (`.JPG` = `.jpg`).
 - Leading zeros are optional (`Slide2` and `Slide02` both work; `10` comes after
   `9`).
-- Other files in the folder are ignored.
+- Other files in the folder are ignored. With the number at the start, any other image or
+  video that starts with a number and a separator joins the sequence: keep the files in a
+  folder of their own.
 - The number of the reference's file is the starting point. With the reference on
   `foobar-2.jpg`, item 2 gets `foobar-3.jpg`, item 3 gets `foobar-4.jpg`, and
   `foobar-1.jpg` is ignored.
 
 Tip: exporting from PowerPoint as JPEG already produces `Slide1.JPG`, `Slide2.JPG`…
+
+If the reference's file has both numbers (`1 - Camp 2026.mp4`), the one at the end counts,
+unless no other file follows it. If that leaves out files that start with a number, the
+log lists them: check whether two files have the same number at the start.
 
 ### Repeated or missing number
 
@@ -164,6 +165,52 @@ and generate again: the item comes back without the mark.
 
 If **more than 50 numbers** are missing, the script assumes there is a stray file in
 the folder (e.g. `20251221.jpg` among `1.jpg` and `2.jpg`) and changes nothing.
+
+### Names from the files
+
+With the number at the start, the rest of the file name goes into the name of the scene or
+source, exactly as it is in the file. **Names when the files start with a number**, on each
+script's screen, sets the format for all sequences. For the file `2 - Interview.mp4`, with
+the base scene `Event` and the reference `01 - videos (REF)`:
+
+| Scenes script | | Sources script | |
+|---|---|---|---|
+| **Scene 02 - file name** (default) | `Event 02 - Interview` | **02 - file name - text** (default) | `02 - Interview - videos` |
+| **Scene - file name** | `Event - Interview` | | |
+| **02 - file name** | `02 - Interview` | **02 - file name** | `02 - Interview` |
+| **file name** | `Interview` | **file name** | `Interview` |
+
+- The first file belongs to the base scene and to the reference, so its description is
+  added to **their** names: `Event` becomes `Event - Opening`, and `01 - videos (REF)`
+  becomes `01 - Opening - videos (REF)`. **❌ Delete** gives them back the names you chose.
+  You can rename them meanwhile: `Event - Opening` → `Party - Opening` makes `Party` the
+  name you chose, and the created scenes follow it.
+- An item without a description (`3.mp4`) or [without a file](#repeated-or-missing-number)
+  keeps the usual name (`Event 03`), whatever the format.
+- Without a text in the reference, the default format of the sources script gives
+  `02 - Interview`, and `01 - (REF)` becomes `01 - Opening (REF)`.
+- With **Scene - file name**, a number 1 at the end of the base scene's name is left out of
+  the others: `Event 01` gives `Event - Interview`, but `Event 2` gives `Event 2 - Interview`.
+- A new format applies the next time you generate.
+- Names are unique in the whole of OBS. If two files have the same description, or another
+  scene or source already has the name, the sequence is not changed and the log says which.
+- Both scripts can use the same scene with the same short format, as long as the
+  [dot](#a-dot-before-the-created-scenes) is on: without it, their names would be equal.
+
+## The script's scene list
+
+Each script has its own list, on its screen, and only acts on the scenes in it, one
+per row. Use the list's own buttons to add (**+**), remove, edit and reorder, and
+type the name exactly as in the OBS scene list, with accents and upper/lower case.
+
+If a name matches no scene, a ⚠️ warning shows right below the list. The row stays
+there, so you can fix it or create the scene later. The warning is checked when the
+list is edited and when the script is selected. A repeated scene leaves the list by
+itself, also with a warning.
+
+If you rename the scene in OBS, the list follows by itself. The Scripts window may
+keep showing the old name until you edit the list, select another script and come
+back, or reload the scripts; this does not affect how it works.
 
 ## Videos (Media source)
 
@@ -183,7 +230,9 @@ offset, monitoring, tracks and *Hide* in the audio mixer).
 - Every Media source shows up in the **audio mixer**. With many videos, hide the
   reference in the mixer (⋮ → *Hide*) before generating: the copies come hidden too.
 - Only the visible item plays its audio: hidden items are silent.
-- A sequence has a single extension: `Clip1.mp4` does not pick up `Clip2.mov`.
+- With the number at the end, a sequence has a single extension: `Clip1.mp4` does not pick
+  up `Clip2.mov`. With the number at the start, `1 - Opening.mp4` and `2 - Interview.mov`
+  go together.
 
 To change something for all videos, change the reference and generate again.
 
@@ -263,16 +312,18 @@ Script: `sequence-to-scenes.lua`. From a base scene, it creates the scenes
 > not find them. In that case, uncheck **Mark the last scenes shown in their names** on
 > the script's screen. [Learn more](#marks-in-the-name-trail-and-highlight).
 
-### Buttons
+### Options and buttons
 
 | Element | What it is for |
 |---|---|
 | **Base scenes** | The [scene list](#the-scripts-scene-list). Each row is a sequence. |
+| **Names when the files start with a number** | The [format](#names-from-the-files) of the names of the created items. |
 | **Mark the last scenes shown in their names** | Turns the [trail](#trail) on or off. On by default. |
+| **Start the names of the created scenes with a dot** | Sets them [apart from the base scene](#a-dot-before-the-created-scenes). On by default. |
 | **✨ Generate all scenes of the sequences** | Creates (or recreates) the scenes of all sequences in the list. |
 | **🧹 Clear trail** | Removes the trail marks, except the one of the scene on air. |
 | **❌ Delete created scenes (from 2 on)** | Removes the scenes created by the script in the listed sequences, without recreating them. The base scene stays. |
-| **Generate/Delete hotkeys act on** | What the [hotkeys](#hotkeys-for-generate-and-delete) act on: only the preview scene's sequence (default) or all listed sequences. |
+| **Hotkeys: Generate/Delete act on** | What the [hotkeys](#hotkeys-for-generate-and-delete) act on: only the preview scene's sequence (default) or all listed sequences. The buttons always act on all. |
 
 ### Base scenes and names
 
@@ -282,7 +333,7 @@ item 1 of the sequence: it shows the first file, and the other scenes are copies
 it.
 
 The generated scenes get the base scene's name plus the number, with the reference's
-leading zeros:
+leading zeros (and the description, for [files that have one](#names-from-the-files)):
 
 | Base scene | Reference | Generated scenes |
 |---|---|---|
@@ -293,6 +344,22 @@ leading zeros:
 - If the base scene's name already ends in the number 1, numbering continues from
   there.
 - Two sequences cannot generate the same names (e.g. `Slide` and `Slide 1`).
+
+#### A dot before the created scenes
+
+The names of the created scenes start with a dot, so that the scene list shows where each
+sequence starts. It helps most with the [name formats](#names-from-the-files) that have no
+number:
+
+```
+Event - Opening      base scene
+· Interview
+· Awards
+Worship              another scene
+```
+
+The base scene has no dot. To do without it, uncheck **Start the names of the created scenes
+with a dot** and generate again. The other examples on this page leave the dot out.
 
 #### Setting up the base scene (once)
 
@@ -341,9 +408,8 @@ set: choose a combination that is hard to press by accident.
 
 - By default they act only on the sequence of the **preview scene**: its base scene or
   any scene generated from it (`Talk 05` acts on `Talk`). Outside Studio Mode, Delete
-  uses the selected scene. With the option
-  **Generate/Delete hotkeys act on** set to *All listed sequences*, they act like the
-  buttons.
+  uses the selected scene. With the option **Hotkeys: Generate/Delete act on** set to
+  *All listed sequences, like the buttons*, they act on all.
 - If the preview scene is not part of any listed sequence, nothing happens; when
   generating, the log says so.
 - The same safeguards as the buttons apply (nothing on air is changed, Studio Mode is
@@ -365,14 +431,23 @@ different keys to **generate**, or both will create their items.
 ### Renaming the base scene
 
 The created scenes are renamed along: `Slide 01` → `Talk 01` takes `Slide 02` to
-`Talk 02` etc.
+`Talk 02` etc. The ones you renamed yourself keep their names.
+
+### Renaming or duplicating a created scene
+
+- A created scene that you **rename** still belongs to the sequence: **❌ Delete** removes
+  it, and **✨ Generate** recreates it with the usual name. For a name to last, change the
+  file's name.
+- A created scene that you **duplicate** in OBS is yours: the script does not touch the
+  copy. Use this to keep one.
 
 ### Safeguards
 
-- Only touches scenes with the sequence's prefix **and** created by the script. The
-  item of each created scene carries an invisible mark, which still counts even if the
-  scene is renamed. `Opening`, `Closing` etc. are never touched.
-- Never deletes or changes the base scene.
+- Only touches scenes created by the script. The item of each one carries an invisible
+  mark that tells its sequence, whatever the scene's name is. `Opening`, `Closing` etc. are
+  never touched.
+- Never deletes or changes the base scene, except for the
+  [description](#names-from-the-files) in its name.
 - If an item 02+ of the sequence is **on air**, the sequence is not changed.
 - If the base scene's own file is not in the folder (empty folder, files not copied
   yet, wrong path), or if the numbering jumps too far, the sequence is not changed.
@@ -389,8 +464,8 @@ The created scenes are renamed along: `Slide 01` → `Talk 01` takes `Slide 02` 
 In the OBS panels you will see:
 
 ```
-Scenes:   Slide 01, Slide 02, Slide 03 …
-Sources:  inside "Slide 03" there is "Slide 03 · item 3"
+Scenes:   Slide 01, · Slide 02, · Slide 03 …
+Sources:  inside "· Slide 03" there is "· Slide 03 · item 3"
           (the number at the end is the number of the FILE it shows)
 ```
 
@@ -419,6 +494,7 @@ with the reference on `5.jpg`:
   in the whole of OBS.
 - `1` generates `2`, `3`…; `01` generates `02`, `03`…
 - The number in the name is the position in the sequence, not the file's number.
+- Files that start with a number can [name the sources](#names-from-the-files).
 - The new sources copy position, size, crop, filters and lock from the reference.
 
 #### Items inside a group
@@ -463,9 +539,8 @@ Logo
 Generate and Delete also have hotkeys (`Sequence to Sources: generate sources` and
 `delete created sources`), with no key set by default. They act only on the
 **preview scene** (outside Studio Mode, the selected one) or, with the option
-**Generate/Delete hotkeys act on** set to *All listed scenes*, on all of them, like the
-buttons. If the scene is not in the list, nothing happens; when generating, the log says
-so.
+**Hotkeys: Generate/Delete act on** set to *All listed scenes, like the buttons*, on all of
+them. If the scene is not in the list, nothing happens; when generating, the log says so.
 
 ### Previous / next item
 
@@ -484,9 +559,9 @@ hotkeys, type `Sequence to Sources` in the filter of **Settings → Hotkeys**.
 - Turning on an item's eye by hand also hides the others of the same sequence.
 - The [marks in the name](#marks-in-the-name-trail-and-highlight) show, in the source
   list, which item is visible and which were the last ones shown.
-- The order is the number in the name (01, 02, 03…), not the position in the source
-  list. If an item moves out of place in the list, it is still shown in its turn;
-  **✨ Generate** puts the list back in order.
+- The order is that of the files, whatever the [name format](#names-from-the-files), not
+  the position in the source list. If an item moves out of place in the list, it is still
+  shown in its turn; **✨ Generate** puts the list back in order.
 
 #### About the keys
 
@@ -531,13 +606,16 @@ sources script.
 | No reference in the scene / No reference in the base scene | Give the source of the first item a name in the pattern `1 - text (REF)`. |
 | There is more than one reference in the base scene / More than one reference in the scene | Leave only one source with `(REF)` in its name. For another sequence, use another scene. |
 | The reference is a Media source without a local file | Check **Local File** in the reference's properties. |
-| Invalid reference file | The reference must point to a file whose name ends in a number (`…1.JPG`). |
+| Invalid reference file | The reference must point to a file whose name ends in a number (`…1.JPG`) or starts with one (`1 - ….mp4`). |
+| … the reference needs a text | In the sources script, `1 - (REF)` only works with files that start with a number. Use `1 - text (REF)`. |
+| … with the number at the start, were left out | The files were read by the number at the end. Fix the names if that is not what you want; see [File names](#file-names). |
 | The reference file is not in the folder | Copy the files before generating, or fix the item's path. |
 | Folder does not exist | Check the path of the reference item. |
 | The numbering jumps too far up to '…' | Remove from the folder the file that is not part of the sequence. |
 | 'Slide 05' is on air / '05 - slides' is on air | Put scene 1 (the base scene) or item 1, or another scene, in Program and try again. |
 | These scenes have the sequence's name but were not created by this script | Scenes made by hand. Rename or delete them. |
 | A scene or source already exists with the name of … | Rename or delete whatever is taking the name. In the sources script, it may be the same text used in two references. |
+| More than one item would be called … | Two files have the same description. Rename one of them or choose a [name format](#names-from-the-files) with the number. |
 | The source '…', created by this script, is also in the scene '…' | Remove the source from that other scene. |
 | The scene '…', created by this script, is inside the scene '…' | Remove the created scene from that other scene. |
 | 'Slide 08 🚨🚨🚨' was created without a file | Repeated or missing number in the folder. Fix it and generate again. |

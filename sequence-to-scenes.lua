@@ -7,22 +7,28 @@ defined by a base scene with a reference item. The base scene's name
 is free: "Talk" generates "Talk 2", "Talk 3"... If it already ends in the
 number 1, numbering continues from there: "Talk 1" also generates "Talk 2"...
 The base scene is item 1 of the sequence: it shows the first file, and the other
-scenes are copies of it.
+scenes are copies of it. The names of the created scenes start with a dot
+("· Talk 2"), unless the option is turned off; the examples here leave it out.
 
 For each sequence:
   1. The base scene has an Image or Media source named in the pattern
          1 - <text> (REF)      e.g. "1 - news (REF)", "01 - talk (REF)"
      pointing to the first file (e.g. D:/Talks/Slide1.JPG). It is the
      REFERENCE; the other sources in the scene are part of the layout. The
-     same pattern is used by sequence-to-sources.lua, so one source scene
-     works for both. The reference also sets the leading zeros of the
-     scenes: with "01 - ..." come "Talk 02", "Talk 03"... It may sit loose
+     text may be left out: "1 - (REF)". The same pattern is used by
+     sequence-to-sources.lua, so one source scene works for both. The
+     reference also sets the leading zeros of the scenes: with "01 - ..."
+     come "Talk 02", "Talk 03"... It may sit loose
      in the scene or inside an OBS group; then each generated scene gets
      its own copy of the group ("Slides 2", "Slides 3"...).
   2. The script finds the folder and the file name pattern from that file
      (Slide1.JPG -> Slide2.JPG, Slide3.JPG, ...). The base scene's file number
      is the starting point: if the base scene uses foobar-2.jpg, scene 02 gets
      foobar-3.jpg, scene 03 gets foobar-4.jpg, and foobar-1.jpg is ignored.
+     The number may also be at the start (1 - Opening.mp4, 2 - Interview.mov):
+     the rest of the name then goes into the scene's name, in the format chosen
+     on the screen ("Talk 02 - Interview"), and the base scene shows its own
+     ("Talk - Opening") until the created scenes are deleted.
      If the base scene's file is not in the folder, or more than 50 numbers
      are missing (a stray 20251221.jpg among 1.jpg, 2.jpg...), the sequence
      is not changed.
@@ -35,12 +41,12 @@ For each sequence:
   3. Each run deletes all scenes 02..N of the sequence and recreates one per
      file, duplicating the base scene (e.g. before 15 items, now 19: deletes
      02..15 and creates 02..19). Layout changes in the base scene always apply.
-     Only scenes with the sequence's prefix AND created by the script are
-     touched (the item of each created scene carries an invisible mark that
-     survives renames). If another scene has the sequence's name, if a name
-     to create is taken, or if a created scene is inside another scene, the
-     sequence is not changed. Hotkeys or transitions set directly on a scene
-     02+ are lost on every run.
+     Only scenes created by the script are touched: the item of each one carries
+     an invisible mark that tells its sequence, even if the scene is renamed. A
+     copy of it made in OBS belongs to the user. If another scene has the
+     sequence's name, if a name to create is taken, or if a created scene is
+     inside another scene, the sequence is not changed. Hotkeys or transitions
+     set directly on a scene 02+ are lost on every run.
   4. New scenes are copies of the base scene with the item replaced, keeping
      position, size, crop, filters, visibility and layer order. The other
      elements (camera, logo...) stay the SAME sources. Only the other items
@@ -51,7 +57,7 @@ For each sequence:
      is recreated, scenes dragged out of order go back in place.
   6. Renaming a base scene in OBS updates the list by itself and takes
      scenes 02+ along (e.g. "Slide 01" -> "Talk 01" renames "Slide 02" to
-     "Talk 02" etc.).
+     "Talk 02" etc.), except the ones the user renamed.
 
 Trail (on by default; turned off on the script screen): the last three scenes
 shown of the sequence get a mark at the end of their names. Only one sequence at
@@ -88,12 +94,20 @@ local obs = obslua
 local VERSION = "dev"   -- set by the release build from the tag (v1.2.0 -> "1.2.0")
 
 local ITEM_SUFFIX = " · item"
-local PROBLEM_MARK = " 🚨🚨🚨"            -- end of the name of scenes created without a file
 local PRIVATE_KEY = "sequence_to_scenes"  -- (invisible) mark on items created by the script
+-- What the mark says about the scene the item was created for (see created_data)
+local DATA = {}
+for _, field in ipairs({ "uuid", "number", "name", "base_uuid", "base_given", "base_shown" }) do
+    DATA[field] = PRIVATE_KEY .. "_" .. field
+end
 
--- sequences = list of { base_scene, prefix, width }; the width comes from the reference
-local cfg = { sequences = {}, trail = false, scope = "preview" }   -- list and options
+-- sequences = list of { base_scene, width }; the width comes from the reference
+local cfg = { sequences = {}, trail = false, scope = "preview", name_format = "full",
+              dot = false }
 local LIST_KEY = "sequences"   -- scene list in the settings
+local FORMAT_SCENE = "scene"   -- name format that only this script has
+local DOT_KEY = "dot"          -- option to put DOT before the names of the created scenes
+local DOT = "· "
 local config = nil             -- script settings (kept in script_load)
 local renaming = false         -- avoids reacting to renames made by the script itself
 
@@ -118,6 +132,8 @@ TEXTS["en-US"] = {
     reference_not_in_folder = "The reference file is not in the folder: '%s'. Nothing was changed.",
     numbering_gap = "The numbering jumps too far up to '%s'. Remove from the folder the file that "
         .. "is not part of the sequence. Nothing was changed.",
+    left_out = "The number at the end of the file names was used. These files, with the number at "
+        .. "the start, were left out: %s.",
     missing_number = "file no. %d is missing",
     same_number = "files with the same number: %s",
     trail_option_long = "🔴 in Program now; ⭕ was the last one, but is not on air; ● second to "
@@ -133,7 +149,13 @@ TEXTS["en-US"] = {
         .. "Nothing was changed in this sequence.",
     no_file = "'%s' was created without a file: %s.",
     not_created = "OBS did not create the source '%s'.",
-    scope_label = "Generate/Delete hotkeys act on",
+    repeated_names = "More than one item would be called: %s. Rename the files or choose another "
+        .. "name format. Nothing was changed in this sequence.",
+    format_label = "Names when the files start with a number",
+    format_number = "02 - file name",
+    format_name = "file name",
+    scope_label = "Hotkeys: Generate/Delete act on",
+    scope_tip = "Only for the hotkeys. The buttons above always act on the whole list.",
     summary_no_file = " (%d without a file)",
     no_reference = "No reference in the base scene. Rename the source of the first item to the "
         .. "pattern '1 - text (REF)' (e.g. '01 - slides (REF)').",
@@ -152,8 +174,11 @@ TEXTS["en-US"] = {
     delete_hotkey = "Sequence to Scenes: delete created scenes",
     clear_hotkey = "Sequence to Scenes: clear trail",
     not_focused = "The preview scene is not part of any listed sequence: nothing was done.",
+    format_full = "Scene 02 - file name",
+    format_scene = "Scene - file name",
+    dot_option = "Start the names of the created scenes with a dot (·)",
     scope_preview = "Only the preview scene's sequence",
-    scope_all = "All listed sequences",
+    scope_all = "All listed sequences, like the buttons",
     no_sequences = "No sequence configured.",
     need_studio = "Turn on Studio Mode before generating.",
     same_prefix = "Sequences with the same prefix: %s. Nothing was changed in them.",
@@ -170,9 +195,9 @@ TEXTS["en-US"] = {
         .. "another program that switches<br>scenes by name, <b>uncheck</b> the option above.",
     usage = "In the base scene, give the source of the first item a name in the pattern <b>1 - "
         .. "text (REF)</b> or <b>01 - text (REF)</b>. It may point to any numbered file (e.g. "
-        .. "Slide5.JPG): the sequence starts from it. Add the scene name to the list below with "
-        .. "the <b>+</b> button and click <b>Generate</b>. Scenes from 2 on are deleted and "
-        .. "recreated every time, right below the base scene.",
+        .. "Slide5.JPG or 5 - Opening.mp4): the sequence starts from it. Add the scene name to "
+        .. "the list below with the <b>+</b> button and click <b>Generate</b>. Scenes from 2 on "
+        .. "are deleted and recreated every time, right below the base scene.",
     list_label = "Base scenes (type the scene name)",
     trail_option = "Mark the last scenes shown in their names (🔴 ⭕ ● •)",
     understood = "Got it",
@@ -194,6 +219,8 @@ TEXTS["pt-BR"] = {
     reference_not_in_folder = "O arquivo da referência não está na pasta: '%s'. Nada foi alterado.",
     numbering_gap = "A numeração salta demais até '%s'. Tire da pasta o arquivo que não faz parte "
         .. "da sequência. Nada foi alterado.",
+    left_out = "Foi usado o número do fim do nome dos arquivos. Estes, com o número no começo, "
+        .. "ficaram de fora: %s.",
     missing_number = "falta o arquivo nº %d",
     same_number = "arquivos com o mesmo número: %s",
     trail_option_long = "🔴 no Programa agora; ⭕ foi o último, mas não está no ar; ● penúltimo; • "
@@ -209,7 +236,13 @@ TEXTS["pt-BR"] = {
         .. "alterado nesta sequência.",
     no_file = "'%s' foi criada sem arquivo: %s.",
     not_created = "O OBS não criou a fonte '%s'.",
-    scope_label = "Atalhos de gerar/apagar agem em",
+    repeated_names = "Mais de um item teria o nome: %s. Renomeie os arquivos ou escolha outro "
+        .. "formato de nome. Nada foi alterado nesta sequência.",
+    format_label = "Nomes quando os arquivos começam com número",
+    format_number = "02 - nome do arquivo",
+    format_name = "nome do arquivo",
+    scope_label = "Atalhos: Gerar/Apagar agem em",
+    scope_tip = "Só para os atalhos. Os botões acima sempre agem na lista toda.",
     summary_no_file = " (%d sem arquivo)",
     no_reference = "Nenhuma referência na cena base. Renomeie a fonte do primeiro item para o "
         .. "padrão '1 - texto (REF)' (ex.: '01 - slides (REF)').",
@@ -228,8 +261,11 @@ TEXTS["pt-BR"] = {
     clear_hotkey = "Sequence to Scenes: limpar rastro",
     not_focused = "A cena da pré-visualização não faz parte de nenhuma sequência da lista: nada "
         .. "foi feito.",
+    format_full = "Cena 02 - nome do arquivo",
+    format_scene = "Cena - nome do arquivo",
+    dot_option = "Começar o nome das cenas geradas com um ponto (·)",
     scope_preview = "Só na sequência da cena da pré-visualização",
-    scope_all = "Todas as sequências da lista",
+    scope_all = "Todas as sequências da lista, como os botões",
     no_sequences = "Nenhuma sequência configurada.",
     need_studio = "Ligue o Modo estúdio antes de gerar.",
     same_prefix = "Sequências com o mesmo prefixo: %s. Nada foi alterado nelas.",
@@ -246,9 +282,9 @@ TEXTS["pt-BR"] = {
         .. "outro programa que troca<br>cenas pelo nome, <b>desmarque</b> a opção acima.",
     usage = "Na cena base, dê à fonte do primeiro item um nome no padrão <b>1 - texto (REF)</b> "
         .. "ou <b>01 - texto (REF)</b>. Ela pode apontar para qualquer arquivo numerado (ex.: "
-        .. "Slide5.JPG): a sequência começa nele. Acrescente o nome da cena à lista abaixo com o "
-        .. "botão <b>+</b> e clique em <b>Gerar</b>. As cenas de 2 em diante são apagadas e "
-        .. "recriadas a cada vez, logo abaixo da cena base.",
+        .. "Slide5.JPG ou 5 - Abertura.mp4): a sequência começa nele. Acrescente o nome da cena à "
+        .. "lista abaixo com o botão <b>+</b> e clique em <b>Gerar</b>. As cenas de 2 em diante "
+        .. "são apagadas e recriadas a cada vez, logo abaixo da cena base.",
     list_label = "Cenas base (digite o nome da cena)",
     trail_option = "Marcar no nome as últimas cenas mostradas (🔴 ⭕ ● •)",
     understood = "Entendi",
@@ -264,9 +300,10 @@ local MSG = {}
 -- tools/sync.py copies this file into both scripts, so that each one is a single
 -- self-contained file. Edit it here, run tools/sync.py and reload the scripts.
 --
--- Depends on what each script defines before it: `obs`, LIST_KEY, the texts (LOCALES,
--- TEXTS and MSG, generated from locale/*.ini) and these texts of each script's own
--- section: list_label, trail_option, scope_preview and scope_all.
+-- Depends on what each script defines before it: `obs`, VERSION, LIST_KEY, `cfg`,
+-- `renaming`, the texts (LOCALES, TEXTS and MSG, generated from locale/*.ini) and these
+-- texts of each script's own section: description, list_label, trail_option, format_full,
+-- scope_preview and scope_all.
 -- ==========================================================================
 
 local function trim(s)
@@ -577,15 +614,21 @@ end
 -- is here; to support another one, add an entry. The items of a sequence are all of
 -- the reference's type.
 --   file_key  setting that holds the file
+--   exts      extensions a sequence with descriptions in the file names may mix
 --   audio     the source has audio: the copies get the reference's audio settings
 --   check     (optional) f(settings) -> message if the reference cannot be used
 --   tip       (optional) f(settings) -> advice for the log, or nil
 -- --------------------------------------------------------------------------
 
 local KINDS = {
-    image_source = { file_key = "file" },
+    image_source = {
+        file_key = "file",
+        exts = " .bmp .gif .jpeg .jpg .jxr .png .psd .tga .webp ",
+    },
     ffmpeg_source = {   -- Media source (videos)
         file_key = "local_file",
+        exts = " .avi .flv .gif .m4v .mkv .mov .mp4 .mpeg .mpg .mxf .ts .webm .wmv "
+               .. ".aac .flac .m4a .mp3 .ogg .wav ",
         audio = true,
         check = function(s)
             if not obs.obs_data_get_bool(s, "is_local_file") then return MSG.media_not_local end
@@ -701,13 +744,129 @@ local function find_use(names, except)
     return used, where
 end
 
--- "01 - talk (REF)" -> "talk", 2 (text and number of digits);
--- names outside the pattern -> nil
+-- "01 - talk (REF)" -> "talk", 2 (text and number of digits); "01 - (REF)" and
+-- "01 (REF)" -> "", 2; names outside the pattern -> nil
 local function parse_reference(name)
     local digits, text = unmarked(name):match("^%s*(0*1)%s*%-%s*(.-)%s*%([Rr][Ee][Ff]%)%s*$")
-    if not digits or text == "" then return nil end
+    if not digits then
+        digits, text = unmarked(name):match("^%s*(0*1)%s*%([Rr][Ee][Ff]%)%s*$"), ""
+    end
+    if not digits then return nil end
     return text, #digits
 end
+
+-- Private settings of a source: saved in the collection, invisible to the user, and
+-- they survive renames. Values are strings, whole numbers or booleans.
+local PRIVATE_SETTERS = { string = "obs_data_set_string", number = "obs_data_set_int",
+                          boolean = "obs_data_set_bool" }
+
+local function set_private(src, values)
+    local ps = obs.obs_source_get_private_settings(src)
+    for key, value in pairs(values) do obs[PRIVATE_SETTERS[type(value)]](ps, key, value) end
+    obs.obs_data_release(ps)
+end
+
+-- Value of a private setting, read by `getter` (default: a string). Without the setting:
+-- "", 0 or false.
+local function get_private(src, key, getter)
+    local ps = obs.obs_source_get_private_settings(src)
+    local value = (getter or obs.obs_data_get_string)(ps, key)
+    obs.obs_data_release(ps)
+    return value
+end
+
+-- Mark on the sources created by sequence-to-sources.lua: the name of their reference.
+-- sequence-to-scenes.lua also reads it, not to copy those sources to its scenes.
+local SOURCES_KEY = "sequence_to_sources_reference"
+
+-- The base scene and the reference may show the description of the first file in their
+-- names ("Talk" -> "Talk - Opening"). The name the user gave is kept in the private
+-- settings, which both sequence scripts read.
+local GIVEN_KEY, SHOWN_KEY = "sequence_given_name", "sequence_shown_name"
+
+-- The given name with the description of the first file (nil: the given name itself):
+--   "Talk"        -> "Talk - Opening"
+--   "1 - x (REF)" -> "1 - Opening - x (REF)"
+--   "1 - (REF)"   -> "1 - Opening (REF)"
+local function with_description(given, description)
+    if not description then return given end
+    local text = parse_reference(given)
+    if not text then return given .. " - " .. description end
+    local number, mark = given:match("^%s*(%d+)"), given:match("%b()%s*$")
+    if text ~= "" then description = description .. " - " .. text end
+    return number .. " - " .. description .. " " .. mark
+end
+
+-- The user renamed a source from `shown` (= with_description(given, ...)) to `name`: the
+-- new given name is `name` without the description, if it is still there.
+--   "Talk - Opening"        -> "Event - Opening"       gives "Event"
+--   "Talk - Opening"        -> "Talk - Start"          gives "Talk"
+--   "1 - Opening - x (REF)" -> "1 - Opening - y (REF)" gives "1 - y (REF)"
+local function without_description(name, given, shown)
+    local given_text, shown_text = parse_reference(given), parse_reference(shown)
+    if not (given_text and shown_text) then   -- a base scene
+        local start, ending = given .. " - ", shown:sub(#given + 1)
+        if name:sub(1, #start) == start then return given end
+        if #name > #ending and name:sub(-#ending) == ending then
+            return name:sub(1, -#ending - 1)
+        end
+        return name
+    end
+    local text, width = parse_reference(name)
+    if not text then return name end
+    local description = given_text == "" and shown_text or shown_text:sub(1, -#given_text - 4)
+    local number = string.format("%0" .. width .. "d - ", 1)
+    if text == description then return number .. "(REF)" end
+    local start = description .. " - "
+    if text:sub(1, #start) ~= start then return name end
+    return number .. text:sub(#start + 1) .. " (REF)"
+end
+
+-- Name the user gave to the source, without a mark. `name` (optional): use this one
+-- instead of its current name
+local function given_name(src, name)
+    name = name or unmarked(obs.obs_source_get_name(src))
+    local given, shown = get_private(src, GIVEN_KEY), get_private(src, SHOWN_KEY)
+    if given == "" then return name end
+    if name == shown then return given end
+    return without_description(name, given, shown)
+end
+
+-- Renames the source to `name`, keeping the given one. Returns the name it had.
+local function show_name(src, name)
+    local old, given = unmarked(obs.obs_source_get_name(src)), given_name(src)
+    if name == given then given = "" end   -- back to the given name: nothing to keep
+    if name ~= old then
+        local before = renaming
+        renaming = true
+        obs.obs_source_set_name(src, name)
+        renaming = before
+    end
+    set_private(src, { [GIVEN_KEY] = given, [SHOWN_KEY] = given ~= "" and name or "" })
+    return old
+end
+
+-- Fails if two of `names` (a list) are the same or if one of them is taken by something
+-- else in OBS, which would create "<name> 2". `going` = { [name] = true } of the ones
+-- that will be free by then.
+local function check_new_names(names, going)
+    local seen, repeated, taken = {}, {}, {}
+    for _, name in ipairs(names) do
+        if seen[name] == 1 then repeated[#repeated + 1] = name end
+        seen[name] = (seen[name] or 0) + 1
+        local src = seen[name] == 1 and not going[name] and obs.obs_get_source_by_name(name)
+        if src then
+            taken[#taken + 1] = name
+            obs.obs_source_release(src)
+        end
+    end
+    if #repeated > 0 then fail(MSG.repeated_names:format(table.concat(repeated, ", "))) end
+    if #taken > 0 then fail(MSG.names_taken:format(table.concat(taken, ", "))) end
+end
+
+-- In the name of the items created without a file: at the end of a scene's, after the
+-- number in a source's
+local PROBLEM_MARK = " 🚨🚨🚨"
 
 local function base_name(path)
     return path:match("([^/\\]+)$") or path
@@ -720,48 +879,130 @@ end
 
 local MAX_MISSING = 50   -- more gaps than this = stray file in the folder
 
--- From the reference file, returns files, problems, base:
---   files    = { [1] = path, [2] = path, ... } with no gaps; "" = item without a file
---   problems = { [k] = reason } of the items left without a file
--- The number of the reference file is the starting point (base):
---   Slide1.JPG  (base 1): item 1 = Slide1,  item 2 = Slide2,  ...
---   foobar-2.jpg (base 2): item 1 = foobar-2, item 2 = foobar-3, ...
--- Files numbered below the base are ignored (e.g. foobar-1.jpg).
--- When in doubt the item is left without a file, instead of guessing:
---   - repeated number (Slide8.JPG and Slide08.JPG);
---   - number missing in the middle of the sequence (14 exists, but not 13).
-local function list_files(ref_file)
-    local folder = ref_file:match("^(.*)[/\\][^/\\]+$")
-    local stem, ext = split_ext(base_name(ref_file))
-    local file_prefix, ref_num = stem:match("^(.-)(%d+)$")
-    if not folder or not file_prefix then
-        fail(MSG.bad_reference_file:format(ref_file))
-    end
-    local base = tonumber(ref_num)
+-- "03 - Kids team" -> 3, "Kids team"; "03" -> 3; other names -> nil
+local function parse_described(stem)
+    local digits, description = stem:match("^(%d+)[%s%._%-]+(.-)%s*$")
+    if description and description ~= "" then return tonumber(digits), description end
+    return tonumber(stem:match("^%d+$") or "")
+end
 
+-- Without a letter it is not a description (e.g. 20251221_153000.jpg)
+local function has_letter(text)
+    return text ~= nil and text:find("[^%d%s%p]") ~= nil
+end
+
+local function file_names(folder)
     local dir = obs.os_opendir(folder)
     if not dir then fail(MSG.missing_folder:format(folder)) end
-
-    local pattern = "^" .. escape_pattern(file_prefix:lower()) .. "(%d+)"
-                    .. escape_pattern(ext:lower()) .. "$"
-    local found, last, distinct = {}, 0, 0   -- [k] = { names with that number }
+    local names = {}
     local entry = obs.os_readdir(dir)
     while entry do
-        if not entry.directory then
-            local num = tonumber(entry.d_name:lower():match(pattern) or "")
-            if num and num >= base then
-                local k = num - base + 1
-                if not found[k] then
-                    found[k] = {}
-                    distinct = distinct + 1
-                end
-                table.insert(found[k], entry.d_name)
-                if k > last then last = k end
-            end
-        end
+        if not entry.directory then names[#names + 1] = entry.d_name end
         entry = obs.os_readdir(dir)
     end
     obs.os_closedir(dir)
+    return names
+end
+
+-- Groups the files by their number, starting from `base`:
+--   { base, found = { [k] = { names with that number } }, last = last k,
+--     distinct = how many different k }
+-- number_of(name) -> number of the file, or nil if it is not part of the sequence
+local function group_by_number(names, base, number_of)
+    local group = { base = base, found = {}, last = 0, distinct = 0 }
+    for _, name in ipairs(names) do
+        local number = number_of(name)
+        if number and number >= base then
+            local k = number - base + 1
+            if not group.found[k] then
+                group.found[k] = {}
+                group.distinct = group.distinct + 1
+            end
+            table.insert(group.found[k], name)
+            group.last = math.max(group.last, k)
+        end
+    end
+    return group
+end
+
+-- Files like Slide1.JPG, or nil if the reference's name does not end in a number.
+-- Space, "-" or "_" before the number are optional: Slide1 = Slide 1 = Slide-1.
+local function numbered_at_end(names, stem, ext)
+    local prefix, number = stem:match("^(.-)[%s_%-]*(%d+)$")
+    if not prefix then return nil end
+    -- Except after a digit, where a separator is needed: "Day1-1" -> not "Day12"
+    local separator = "[%s_%-]" .. (prefix:find("%d$") and "+" or "*")
+    local pattern = "^" .. escape_pattern(prefix:lower()) .. separator .. "(%d+)"
+                    .. escape_pattern(ext) .. "$"
+    return group_by_number(names, tonumber(number), function(name)
+        return tonumber(name:lower():match(pattern) or "")
+    end)
+end
+
+-- Files like "1 - Opening.mp4", or nil if the reference's name is not one.
+-- accepts(name): is the file of the type of the sequence?
+local function numbered_at_start(names, stem, accepts)
+    local base, description = parse_described(stem)
+    if not has_letter(description) then return nil end
+    return group_by_number(names, base, function(name)
+        return accepts(name) and parse_described((split_ext(name))) or nil
+    end)
+end
+
+-- Text for the log with the files numbered at the start that are not in `group`, or nil
+local function left_out(names, group, accepts)
+    local taken, others = {}, {}
+    for _, same_number in pairs(group.found) do
+        for _, name in ipairs(same_number) do taken[name] = true end
+    end
+    for _, name in ipairs(names) do
+        local _, description = parse_described((split_ext(name)))
+        if not taken[name] and accepts(name) and has_letter(description) then
+            others[#others + 1] = name
+        end
+    end
+    if #others == 0 then return nil end
+    table.sort(others)
+    local list = table.concat(others, ", ", 1, math.min(#others, 5))
+    return MSG.left_out:format(#others > 5 and list .. ", …" or list)
+end
+
+-- From the file and the kind of the reference, returns a table with:
+--   files         { [1] = path, [2] = path, ... } with no gaps; "" = item without a file
+--   problems      { [k] = reason } of the items left without a file
+--   base          number of the reference file, which is the starting point:
+--       Slide1.JPG      (base 1): item 1 = Slide1,   item 2 = Slide2,   ...
+--       foobar-2.jpg    (base 2): item 1 = foobar-2, item 2 = foobar-3, ...
+--       1 - Opening.mp4 (base 1): item 2 = "2 - Kids.mp4", item 3 = "3 - Teens.mov", ...
+--   described     the number is at the start of the names, as in the last example
+--   descriptions  { [k] = "Kids" }, only if described; the item may not have one
+--   left_out      warning for the log, or nil
+-- Files numbered below the base are ignored (e.g. foobar-1.jpg).
+-- "1 - Camp 2026.mp4" fits both patterns: the number at the end wins, unless no other
+-- file follows it. Leaving files out in silence would hide a mistake (two files with the
+-- same number at the start), so left_out reports them.
+-- When in doubt the item is left without a file, instead of guessing:
+--   - repeated number (Slide8.JPG and Slide08.JPG);
+--   - number missing in the middle of the sequence (14 exists, but not 13).
+local function list_files(ref_file, kind)
+    local folder = ref_file:match("^(.*)[/\\][^/\\]+$")
+    local stem, ext = split_ext(base_name(ref_file))
+    ext = ext:lower()
+    if not folder then fail(MSG.bad_reference_file:format(ref_file)) end
+
+    local function accepts(name)
+        local _, e = split_ext(name)
+        e = e:lower()
+        return e == ext or kind.exts:find(" " .. e .. " ", 1, true) ~= nil
+    end
+    local names = file_names(folder)
+    local group, described = numbered_at_end(names, stem, ext), false
+    local at_start = numbered_at_start(names, stem, accepts)
+    if at_start and (not group or (group.last <= 1 and at_start.last > 1)) then
+        group, described = at_start, true
+    end
+    if not group then fail(MSG.bad_reference_file:format(ref_file)) end
+    local found, last, base = group.found, group.last, group.base
 
     -- Safety: without the reference file itself (empty folder, files not copied
     -- yet, wrong path), nothing is touched.
@@ -771,25 +1012,44 @@ local function list_files(ref_file)
 
     -- Safety: with purely numeric names (1.jpg, 2.jpg), a stray 20251221.jpg in
     -- the folder would become a sequence of millions of items.
-    if last - distinct > MAX_MISSING then
+    if last - group.distinct > MAX_MISSING then
         fail(MSG.numbering_gap:format(found[last][1]))
     end
 
-    local files, problems = { ref_file }, {}   -- item 1 is the reference itself
+    local files, problems, descriptions = { ref_file }, {}, {}   -- item 1 is the reference
     for k = 2, last do
-        local names = found[k]
-        if not names then
+        local same_number = found[k]
+        if not same_number then
             files[k] = ""
             problems[k] = MSG.missing_number:format(k + base - 1)
-        elseif #names > 1 then
-            table.sort(names)
+        elseif #same_number > 1 then
+            table.sort(same_number)
             files[k] = ""
-            problems[k] = MSG.same_number:format(table.concat(names, ", "))
+            problems[k] = MSG.same_number:format(table.concat(same_number, ", "))
         else
-            files[k] = folder .. "/" .. names[1]
+            files[k] = folder .. "/" .. same_number[1]
         end
     end
-    return files, problems, base
+    if described then
+        for k, file in ipairs(files) do
+            local _, description = parse_described((split_ext(base_name(file))))
+            descriptions[k] = description
+        end
+    end
+    return { files = files, problems = problems, base = base, described = described,
+             descriptions = descriptions,
+             left_out = at_start and not described and left_out(names, group, accepts) or nil }
+end
+
+-- Logs the result of generating a sequence: `msg` with how many items have no file, and
+-- the warnings about its files (see list_files) and its reference (see read_reference)
+local function log_result(context, msg, list, tip)
+    local without_file = 0
+    for _ in pairs(list.problems) do without_file = without_file + 1 end
+    if without_file > 0 then msg = msg .. MSG.summary_no_file:format(without_file) end
+    log(without_file > 0 and obs.LOG_WARNING or obs.LOG_INFO, context, msg .. ".")
+    if list.left_out then log(obs.LOG_WARNING, context, list.left_out) end
+    if tip then log(obs.LOG_INFO, context, tip) end
 end
 
 local function item_index(scene, target)
@@ -901,12 +1161,41 @@ local function relabel_hotkeys(hotkeys)
     end
 end
 
+-- How the items of files named "<number> - <description>" are called; the others only
+-- have the number
+local FORMAT_KEY = "name_format"
+local FORMAT_FULL, FORMAT_NUMBER, FORMAT_DESCRIPTION = "full", "number", "label"
+
+-- Name of an item with a description. `full`: the name in the format FORMAT_FULL
+local function described_name(number, description, full)
+    if cfg.name_format == FORMAT_NUMBER then return number .. " - " .. description end
+    if cfg.name_format == FORMAT_DESCRIPTION then return description end
+    return full
+end
+
+-- add_own(format) (optional): adds the formats that only this script has
+local function draw_format_option(format, add_own)
+    obs.obs_property_set_description(format, MSG.format_label)
+    obs.obs_property_list_clear(format)
+    obs.obs_property_list_add_string(format, MSG.format_full, FORMAT_FULL)
+    if add_own then add_own(format) end
+    obs.obs_property_list_add_string(format, MSG.format_number, FORMAT_NUMBER)
+    obs.obs_property_list_add_string(format, MSG.format_name, FORMAT_DESCRIPTION)
+end
+
+local function add_format_option(props, add_own)
+    draw_format_option(obs.obs_properties_add_list(props, FORMAT_KEY, "",
+        obs.OBS_COMBO_TYPE_LIST, obs.OBS_COMBO_FORMAT_STRING), add_own)
+    redraw_with(FORMAT_KEY, function(format) draw_format_option(format, add_own) end)
+end
+
 -- What the Generate and Delete hotkeys act on (the buttons act on all)
 local SCOPE_KEY = "hotkey_scope"
 local SCOPE_PREVIEW, SCOPE_ALL = "preview", "all"
 
 local function draw_scope_option(scope)
     obs.obs_property_set_description(scope, MSG.scope_label)
+    obs.obs_property_set_long_description(scope, MSG.scope_tip)
     obs.obs_property_list_clear(scope)
     obs.obs_property_list_add_string(scope, MSG.scope_preview, SCOPE_PREVIEW)
     obs.obs_property_list_add_string(scope, MSG.scope_all, SCOPE_ALL)
@@ -935,6 +1224,48 @@ local function take_action()
     pending_action = nil
     return action
 end
+
+-- --------------------------------------------------------------------------
+-- Script life cycle: the part that is the same in both
+-- --------------------------------------------------------------------------
+
+function script_description()
+    return MSG.description .. "<br><small>" .. MSG.version:format(VERSION) .. "</small>"
+end
+
+local function set_common_defaults(settings)
+    obs.obs_data_set_default_bool(settings, TRAIL_KEY, true)
+    obs.obs_data_set_default_string(settings, SCOPE_KEY, SCOPE_PREVIEW)
+    obs.obs_data_set_default_string(settings, FORMAT_KEY, FORMAT_FULL)
+    obs.obs_data_set_default_string(settings, LANGUAGE_KEY, "auto")
+    set_language(obs.obs_data_get_string(settings, LANGUAGE_KEY))
+end
+
+-- Applies the options that both scripts have, and fixes the scene list, which each
+-- script reads afterwards
+local function apply_common_config(settings, hotkeys)
+    set_language(obs.obs_data_get_string(settings, LANGUAGE_KEY))
+    relabel_hotkeys(hotkeys)
+    fix_list(settings)
+    cfg.trail = obs.obs_data_get_bool(settings, TRAIL_KEY)
+    cfg.scope = obs.obs_data_get_string(settings, SCOPE_KEY)
+    cfg.name_format = obs.obs_data_get_string(settings, FORMAT_KEY)
+    if not cfg.trail then trails = {} end
+    in_program = nil   -- the list or the options may have changed
+end
+
+-- Is OBS about to remove all scenes (another collection, or closing)?
+local function is_leaving_collection(event)
+    return event == obs.OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGING
+        or event == obs.OBS_FRONTEND_EVENT_SCENE_COLLECTION_CLEANUP
+        or event == obs.OBS_FRONTEND_EVENT_EXIT
+        or event == obs.OBS_FRONTEND_EVENT_SCRIPTING_SHUTDOWN
+end
+
+local function is_collection_ready(event)
+    return event == obs.OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGED
+        or event == obs.OBS_FRONTEND_EVENT_FINISHED_LOADING
+end
 -- <<< END common/shared.lua
 
 -- --------------------------------------------------------------------------
@@ -942,16 +1273,45 @@ end
 -- --------------------------------------------------------------------------
 
 -- "Talk" and "Talk 1" -> prefix "Talk " (scenes "Talk 2", ...)
-local function parse_sequence(line)
-    local base_scene = trim(line)
-    local prefix, digits = base_scene:match("^(.-)(%d+)$")
-    if not prefix or prefix == "" or tonumber(digits) ~= 1 then prefix = base_scene .. " " end
-    return { base_scene = base_scene, prefix = prefix }
+local function prefix_of(given)
+    local prefix, digits = given:match("^(.-)(%d+)$")
+    if not prefix or prefix == "" or tonumber(digits) ~= 1 then prefix = given .. " " end
+    return prefix
 end
 
--- Name of scene n of the sequence; with_mark = scene with a problem (no file)
-local function scene_name(seq, n, with_mark)
-    local name = string.format("%s%0" .. seq.width .. "d", seq.prefix, n)
+-- Start of the names without a number: "Talk 01" (prefix "Talk ") -> "Talk - "
+local function unnumbered_prefix(prefix)
+    local text = prefix:match("^(.-)[%s_%-]*$")
+    return (text ~= "" and text or prefix) .. " - "
+end
+
+-- The base scene of the sequence: { given = name the user gave, prefix, uuid }. If it no
+-- longer exists there is no uuid, and the name is the one in the list.
+local function base_of(seq)
+    local src = find_source(seq.base_scene)
+    local base = { given = seq.base_scene }
+    if src then
+        if obs.obs_scene_from_source(src) then
+            base.given = given_name(src)
+            base.uuid = obs.obs_source_get_uuid(src)
+        end
+        obs.obs_source_release(src)
+    end
+    base.prefix = prefix_of(base.given)
+    return base
+end
+
+-- Name of scene n of the sequence: "Talk 02" or, with the description of the file, in
+-- the format chosen; with_mark = scene with a problem (no file)
+local function scene_name(seq, prefix, n, with_mark, description)
+    local number = string.format("%0" .. seq.width .. "d", n)
+    local name = prefix .. number
+    if description and cfg.name_format == FORMAT_SCENE then
+        name = unnumbered_prefix(prefix) .. description
+    elseif description then
+        name = described_name(number, description, name .. " - " .. description)
+    end
+    if cfg.dot then name = DOT .. name end
     if with_mark then name = name .. PROBLEM_MARK end
     return name
 end
@@ -960,19 +1320,17 @@ local function has_problem_mark(name)
     return name:sub(-#PROBLEM_MARK) == PROBLEM_MARK
 end
 
--- Item number (>= 2) and number of digits in the name, if the scene belongs to the
--- sequence; otherwise nil. Accepts:
+-- Item number (>= 2) in a name like the ones the script gives, or nil. Accepts:
 --   - the problem mark at the end ("Slide 08 🚨🚨🚨" -> 8);
 --   - the " 2", " 3"... OBS appends when the name already exists
 --     ("Slide 08 🚨🚨🚨 2" -> 8), so that these leftovers are cleaned too.
-local function scene_number(name, seq)
-    local pattern = "^" .. escape_pattern(seq.prefix) .. "(%d+)$"
+local function scene_number(name, prefix)
+    local pattern = "^" .. escape_pattern(prefix) .. "(%d+)$"
     local candidates = { name, name:match("^(.-) %d+$") }
     for _, c in ipairs(candidates) do
         if has_problem_mark(c) then c = c:sub(1, -#PROBLEM_MARK - 1) end
-        local digits = c:match(pattern)
-        local n = tonumber(digits or "")
-        if n and n >= 2 then return n, #digits end
+        local n = tonumber(c:match(pattern) or "")
+        if n and n >= 2 then return n end
     end
     return nil
 end
@@ -983,6 +1341,7 @@ end
 
 -- Is the name another item of the same sequence? ("02 - talk", "08 🚨🚨🚨 - talk")
 local function in_sequence(name, text)
+    if text == "" then return false end
     name = unmarked(name)
     local tail = " - " .. text
     if name:sub(-#tail) ~= tail then return false end
@@ -990,16 +1349,17 @@ local function in_sequence(name, text)
     return number ~= nil and tonumber(number) >= 2 and (rest == "" or rest == PROBLEM_MARK)
 end
 
--- List of { name, text, width, file, problem, tip } of the scene's references, loose or inside a
--- group
+-- List of { name, text, width, kind, file, problem, tip } of the scene's references, loose
+-- or inside a group
 local function scene_references(scene)
     local refs = {}
     for_each_item_with_groups(scene, function(_, src, name)
-        local text, width = parse_reference(name)
+        local text, width = parse_reference(given_name(src))
         if text and kind_of(src) then
             local file, problem, tip = read_reference(src)
             refs[#refs + 1] = { name = unmarked(name), text = text, width = width,
-                                file = file, problem = problem, tip = tip }
+                                kind = kind_of(src), file = file, problem = problem,
+                                tip = tip }
         end
     end)
     return refs
@@ -1028,17 +1388,6 @@ local function scene_names()
     return names
 end
 
--- List of { n, digits, name } of the existing scenes 02, 03, ... of the sequence.
--- There may be more than one scene with the same n ("Slide 08" and "Slide 08 🚨🚨🚨").
-local function sequence_scenes(seq)
-    local r = {}
-    for _, name in ipairs(scene_names()) do
-        local n, digits = scene_number(name, seq)
-        if n then r[#r + 1] = { n = n, digits = digits, name = name } end
-    end
-    return r
-end
-
 -- --------------------------------------------------------------------------
 -- Removal and creation
 -- --------------------------------------------------------------------------
@@ -1052,7 +1401,7 @@ local function program_scene_name()
 end
 
 -- Name of a scene's item source: "<scene> · item <file number>"
--- e.g. "News - 04 · item 5" (scene 04 shows file ...5.jpg)
+-- e.g. "News 04 · item 5" (scene 04 shows file ...5.jpg)
 local function item_name(scene_name_, file_num)
     return scene_name_ .. ITEM_SUFFIX .. " " .. file_num
 end
@@ -1061,16 +1410,11 @@ end
 -- saves in the collection, but does not show the user). The mark survives renames
 -- of the scene and of the source.
 local function mark_as_ours(src)
-    local ps = obs.obs_source_get_private_settings(src)
-    obs.obs_data_set_bool(ps, PRIVATE_KEY, true)
-    obs.obs_data_release(ps)
+    set_private(src, { [PRIVATE_KEY] = true })
 end
 
 local function is_ours(src)
-    local ps = obs.obs_source_get_private_settings(src)
-    local yes = obs.obs_data_get_bool(ps, PRIVATE_KEY)
-    obs.obs_data_release(ps)
-    return yes
+    return get_private(src, PRIVATE_KEY, obs.obs_data_get_bool)
 end
 
 -- Is the source, which is in the scene, the item the script created for it? The
@@ -1100,11 +1444,76 @@ local function scene_item_source(scene_name_)
     return found
 end
 
-local function has_our_item(scene_name_)
-    local src = scene_item_source(scene_name_)
-    if not src then return false end
-    obs.obs_source_release(src)
-    return true
+-- What the script noted when creating the scene, or nil if it has no item of ours:
+--   uuid                    of the scene ("" if created by a version without these notes)
+--   base_uuid, base_given,  the base scene and its two names (see given_name)
+--   base_shown
+--   number, name            the ones given to the scene
+--   copy = true             the user duplicated the created scene: the copy shares the
+--                           item, but has another uuid
+local function created_data(scene_name_)
+    local scene_src = find_source(scene_name_)
+    if not scene_src then return nil end
+    local scene = obs.obs_scene_from_source(scene_src)
+    local uuid, data = obs.obs_source_get_uuid(scene_src), nil
+    if scene then
+        for_each_item_with_groups(scene, function(_, src)
+            if (data and data.uuid == uuid) or not is_scene_item(src, scene_name_) then return end
+            local d = {}
+            for field, key in pairs(DATA) do d[field] = get_private(src, key) end
+            d.number = get_private(src, DATA.number, obs.obs_data_get_int)
+            d.copy = d.uuid ~= "" and d.uuid ~= uuid
+            if not data or d.uuid == uuid then data = d end
+        end)
+    end
+    obs.obs_source_release(scene_src)
+    return data
+end
+
+-- Source with this uuid (with a reference; the caller releases it) or nil
+local function source_by_uuid(uuid)
+    local src = obs.obs_get_source_by_uuid(uuid)
+    if src and obs.obs_source_removed(src) then   -- on its way out
+        obs.obs_source_release(src)
+        return nil
+    end
+    return src
+end
+
+-- Does the created scene belong to the sequence? While the base scene it came from exists,
+-- only that one owns it; afterwards, the one in the list with its name.
+local function belongs_to(data, seq, base)
+    if data.base_uuid == base.uuid then return true end
+    if data.base_shown ~= seq.base_scene and data.base_given ~= base.given then return false end
+    local owner = source_by_uuid(data.base_uuid)
+    if owner then obs.obs_source_release(owner) end
+    return owner == nil
+end
+
+-- { n, name, ours, data } if the scene is one of the 02, 03, ... of the sequence, or nil.
+-- A created scene is known by its notes, whatever its name is now. Without notes, the name
+-- decides, and `ours` tells if the script created it.
+-- `name` comes without a mark; current_name (optional) is the one in OBS.
+local function sequence_entry(seq, base, name, current_name)
+    local data = created_data(current_name or name)
+    if data and data.uuid ~= "" then
+        if data.copy or not belongs_to(data, seq, base) then return nil end
+        return { n = data.number, name = name, ours = true, data = data }
+    end
+    local n = scene_number(name, base.prefix)
+    return n and { n = n, name = name, ours = data ~= nil, data = data }
+end
+
+-- The existing scenes 02, 03, ... of the sequence (see sequence_entry). There may be
+-- more than one with the same n ("Slide 08" and "Slide 08 🚨🚨🚨").
+local function sequence_scenes(seq, base)
+    local r = {}
+    base = base or base_of(seq)
+    for _, name in ipairs(scene_names()) do
+        local entry = sequence_entry(seq, base, unmarked(name), name)
+        if entry then r[#r + 1] = entry end
+    end
+    return r
 end
 
 -- { [name] = true } of all sources used in some scene, including inside OBS groups.
@@ -1158,7 +1567,7 @@ local function is_sequence_item(src)
     local scene = obs.obs_source_get_name(src):match("^(.-)" .. escape_pattern(ITEM_SUFFIX))
     if not scene then return false end
     for _, seq in ipairs(cfg.sequences) do
-        if scene_number(scene, seq) then return true end
+        if scene_number(scene, base_of(seq).prefix) then return true end
     end
     return false
 end
@@ -1172,6 +1581,7 @@ local function delete_orphan_items()
     if sources then
         for _, src in ipairs(sources) do
             if kind_of(src)
+               and not obs.obs_source_removed(src)   -- e.g. still held by a transition
                and not used[obs.obs_source_get_name(src)]
                and is_sequence_item(src) then
                 obs.obs_source_remove(src)
@@ -1253,7 +1663,8 @@ end
 local function remove_sequence(scene, text)
     local any_visible = false
     for_each_item_with_groups(scene, function(item, src, name)
-        if kind_of(src) and in_sequence(name, text) then
+        if kind_of(src) and (in_sequence(name, text)
+                             or get_private(src, SOURCES_KEY) ~= "") then
             if obs.obs_sceneitem_visible(item) then any_visible = true end
             obs.obs_sceneitem_remove(item)
         end
@@ -1261,7 +1672,8 @@ local function remove_sequence(scene, text)
     return any_visible
 end
 
-local function create_scene(base_scene, ref, name, file, file_num)
+-- `data`: what to note about the scene (see created_data)
+local function create_scene(base_scene, ref, name, file, file_num, data)
     local new_scene = obs.obs_scene_duplicate(base_scene, name, obs.OBS_SCENE_DUP_REFS)
     local item_src
     local ok, err = pcall(function()
@@ -1288,6 +1700,9 @@ local function create_scene(base_scene, ref, name, file, file_num)
                                file)
         if not item_src then fail(MSG.not_created:format(item_name(name, file_num))) end
         mark_as_ours(item_src)
+        local notes = { [DATA.uuid] = obs.obs_source_get_uuid(obs.obs_scene_get_source(new_scene)) }
+        for field, value in pairs(data) do notes[DATA[field]] = value end
+        set_private(item_src, notes)
 
         -- The old one leaves only afterwards: in a group, removing it first would make
         -- OBS recompute the group size and shift the new item
@@ -1314,22 +1729,23 @@ end
 -- --------------------------------------------------------------------------
 
 -- Checks everything before touching any scene; if something prevents it, calls fail().
--- Returns { ref, files, problems, base, old, names }: old = scenes to delete;
--- names[n] = name of scene n to create.
+-- Returns { ref, list, old, names }: list = see list_files; old = scenes to delete;
+-- names[n] = name of scene n to create; names[1] = name of the base scene, which shows
+-- the description of its file, if any.
 local function check_sequence(seq, base_scene)
     local ref = find_reference(base_scene)
     if ref.problem then fail(ref.problem) end
     seq.width = ref.width
-    local files, problems, base = list_files(ref.file)
+    local list, base = list_files(ref.file, ref.kind), base_of(seq)
 
     local on_air = program_scene_name()
-    if scene_number(on_air, seq) then fail(MSG.on_air:format(on_air)) end
+    if sequence_entry(seq, base, on_air) then fail(MSG.on_air:format(on_air)) end
 
     -- Only deletes scenes created by this script: a scene made by hand with the same
     -- prefix (e.g. "Talk 2025") blocks the whole sequence.
     local old, foreign, going = {}, {}, {}
-    for _, c in ipairs(sequence_scenes(seq)) do
-        if has_our_item(c.name) then
+    for _, c in ipairs(sequence_scenes(seq, base)) do
+        if c.ours then
             old[#old + 1] = c.name
             going[c.name] = true
         else
@@ -1344,22 +1760,31 @@ local function check_sequence(seq, base_scene)
     local used, where = find_use(going, going)
     if used then fail(MSG.scene_inside:format(used, where)) end
 
-    -- No name to create may be taken by something else: OBS does not accept
-    -- repeated names and would create "<name> 2", which would be left over.
-    local names, taken = {}, {}
-    for n = 2, #files do
-        local name = scene_name(seq, n, problems[n] ~= nil)
-        names[n] = name
-        local src = not going[name] and obs.obs_get_source_by_name(name)
-        if src then
-            taken[#taken + 1] = name
-            obs.obs_source_release(src)
-        end
+    local names = { with_description(base.given, list.descriptions[1]) }
+    for n = 2, #list.files do
+        names[n] = scene_name(seq, base.prefix, n, list.problems[n] ~= nil, list.descriptions[n])
     end
-    if #taken > 0 then fail(MSG.names_taken:format(table.concat(taken, ", "))) end
+    going[seq.base_scene] = true   -- its own name
+    check_new_names(names, going)
 
-    return { ref = ref, files = files, problems = problems, base = base,
-             old = old, names = names }
+    return { ref = ref, list = list, old = old, names = names }
+end
+
+-- Changes the name of the base scene, here and in the list (see given_name)
+local function show_base_name(seq, base_src, name)
+    local old = show_name(base_src, name)
+    if name == old then return end
+    rename_in_list(config, old, name)
+    rename_in_trails(old, name)
+    seq.base_scene = name
+end
+
+-- Gives the base scene, if it exists, the name the user chose
+local function restore_base_name(seq)
+    local src = find_source(seq.base_scene)
+    if not src then return end
+    if obs.obs_scene_from_source(src) then show_base_name(seq, src, given_name(src)) end
+    obs.obs_source_release(src)
 end
 
 -- Deletes the old scenes and creates 02..N in increasing order (files has no gaps:
@@ -1368,24 +1793,24 @@ end
 local function recreate_scenes(seq, base_src, base_scene, plan)
     remove_scenes(plan.old)
     trails[seq.base_scene] = nil   -- the items may have changed
+    show_base_name(seq, base_src, plan.names[1])
+    local data = { base_uuid = obs.obs_source_get_uuid(base_src),
+                   base_given = given_name(base_src), base_shown = seq.base_scene }
 
-    local total, without_file = #plan.files, 0
+    local list, total = plan.list, #plan.list.files
     local previous = seq.base_scene
     for n = 2, total do
-        local name, problem = plan.names[n], plan.problems[n]
+        local name = plan.names[n]
         select_in_preview(previous, base_src)
-        create_scene(base_scene, plan.ref, name, plan.files[n], n + plan.base - 1)
-        if problem then
-            without_file = without_file + 1
-            log(obs.LOG_WARNING, seq.base_scene, MSG.no_file:format(name, problem))
+        data.number, data.name = n, name
+        create_scene(base_scene, plan.ref, name, list.files[n], n + list.base - 1, data)
+        if list.problems[n] then
+            log(obs.LOG_WARNING, seq.base_scene, MSG.no_file:format(name, list.problems[n]))
         end
         previous = name
     end
-
-    local msg = MSG.summary:format(total, #plan.old, total - 1)
-    if without_file > 0 then msg = msg .. MSG.summary_no_file:format(without_file) end
-    log(without_file > 0 and obs.LOG_WARNING or obs.LOG_INFO, seq.base_scene, msg .. ".")
-    if plan.ref.tip then log(obs.LOG_INFO, seq.base_scene, plan.ref.tip) end
+    log_result(seq.base_scene, MSG.summary:format(total, #plan.old, total - 1), list,
+               plan.ref.tip)
 end
 
 local function process_sequence(seq)
@@ -1410,10 +1835,9 @@ local marked = {}         -- { [name] = mark } of the scenes marked now
 -- mark; current_name (optional) is the one in OBS.
 local function sequence_of_scene(name, current_name)
     for _, seq in ipairs(cfg.sequences) do
-        if name == seq.base_scene or (scene_number(name, seq)
-                                    and has_our_item(current_name or name)) then
-            return seq.base_scene
-        end
+        if name == seq.base_scene then return name end
+        local entry = sequence_entry(seq, base_of(seq), name, current_name)
+        if entry and entry.ours then return seq.base_scene end
     end
     return nil
 end
@@ -1467,14 +1891,10 @@ end
 -- sequence, the mark says nothing (e.g. the scene is used only with the sources
 -- script). May only be called on the UI thread.
 local function skip_lonely_bases(marks)
-    local names = scene_names()
     for _, seq in ipairs(cfg.sequences) do
         local has_generated = false
-        for _, name in ipairs(names) do
-            if scene_number(unmarked(name), seq) and has_our_item(name) then
-                has_generated = true
-                break
-            end
+        for _, c in ipairs(marks[seq.base_scene] and sequence_scenes(seq) or {}) do
+            if c.ours then has_generated = true break end
         end
         if not has_generated then marks[seq.base_scene] = nil end
     end
@@ -1499,14 +1919,16 @@ end
 -- Two sequences with the same prefix ("Slide" and "Slide 1") would generate the same
 -- names. Returns the sequences without conflict and the conflicts ("Slide / Slide 1").
 local function split_conflicts()
-    local by_prefix = {}   -- [prefix] = names of the base scenes
+    local by_prefix, prefixes = {}, {}   -- [prefix] = names of the base scenes
     for _, seq in ipairs(cfg.sequences) do
-        by_prefix[seq.prefix] = by_prefix[seq.prefix] or {}
-        table.insert(by_prefix[seq.prefix], seq.base_scene)
+        local prefix = base_of(seq).prefix
+        prefixes[seq] = prefix
+        by_prefix[prefix] = by_prefix[prefix] or {}
+        table.insert(by_prefix[prefix], seq.base_scene)
     end
     local free, conflicts = {}, {}
     for _, seq in ipairs(cfg.sequences) do
-        local bases = by_prefix[seq.prefix]
+        local bases = by_prefix[prefixes[seq]]
         if #bases == 1 then
             free[#free + 1] = seq
         elseif bases[1] == seq.base_scene then   -- describes each conflict once
@@ -1525,17 +1947,27 @@ local function preview_scene_name()
     return name
 end
 
--- Name of the scene in the preview and of its sequence's base scene (or, if it is in no
--- sequence, of the first one acted on), for restore_preview
+-- The scene in the preview and its sequence (or, if it is in none, the first one acted
+-- on), for restore_preview
 local function note_preview(seqs)
-    local name = preview_scene_name()
-    return name, sequence_of_scene(name) or seqs[1].base_scene
+    local noted = { name = "", seq = seqs[1] }
+    local prev = obs.obs_frontend_get_current_preview_scene()
+    if not prev then return noted end
+    noted.name, noted.uuid = obs.obs_source_get_name(prev), obs.obs_source_get_uuid(prev)
+    obs.obs_source_release(prev)
+    local base = sequence_of_scene(noted.name)
+    for _, seq in ipairs(cfg.sequences) do
+        if seq.base_scene == base then noted.seq = seq end
+    end
+    return noted
 end
 
--- Puts the preview back on `name` or, if the scene no longer exists, on `base_scene`
-local function restore_preview(name, base_scene)
-    local target = obs.obs_get_source_by_name(name)
-                   or obs.obs_get_source_by_name(base_scene)
+-- Puts the preview back on the noted scene (the base scene may have another name now), on
+-- the new one with its name or, if there is none, on the base scene
+local function restore_preview(noted)
+    local target = noted.uuid and source_by_uuid(noted.uuid)
+             or obs.obs_get_source_by_name(noted.name)
+             or obs.obs_get_source_by_name(noted.seq.base_scene)
     if target then
         obs.obs_frontend_set_current_preview_scene(target)
         obs.obs_source_release(target)
@@ -1564,12 +1996,12 @@ local function generate(seqs)
     end
 
     clear_marks()   -- from here on names are compared without the mark
-    -- Keeps the preview by name: if it is a scene 02+, it will be deleted and recreated
-    local original_preview, preview_base = note_preview(seqs)
+    -- A scene 02+ in the preview will be deleted and recreated
+    local preview = note_preview(seqs)
     for _, seq in ipairs(todo) do process_sequence(seq) end
     local orphans = delete_orphan_items()
     if orphans > 0 then log(obs.LOG_INFO, nil, MSG.orphans:format(orphans)) end
-    restore_preview(original_preview, preview_base)
+    restore_preview(preview)
     return true
 end
 
@@ -1583,12 +2015,12 @@ local function delete_created(seqs, quiet)
     end
     seqs = seqs or cfg.sequences
     clear_marks()
-    local original_preview, preview_base = note_preview(seqs)
+    local preview = note_preview(seqs)
     local on_air = program_scene_name()
     for _, seq in ipairs(seqs) do
         local names, going, blocked = {}, {}, false
         for _, c in ipairs(sequence_scenes(seq)) do
-            if has_our_item(c.name) then
+            if c.ours then
                 names[#names + 1] = c.name
                 going[c.name] = true
                 if c.name == on_air then blocked = true end
@@ -1602,13 +2034,14 @@ local function delete_created(seqs, quiet)
         else
             remove_scenes(names)
             trails[seq.base_scene] = nil
+            restore_base_name(seq)
             if #names > 0 or not quiet then
                 log(obs.LOG_INFO, seq.base_scene, MSG.deleted:format(#names))
             end
         end
     end
     delete_orphan_items()
-    restore_preview(original_preview, preview_base)
+    restore_preview(preview)
     return true
 end
 
@@ -1658,15 +2091,11 @@ local HOTKEYS = {
 -- --------------------------------------------------------------------------
 
 local function on_event(event)
-    if event == obs.OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGING
-        or event == obs.OBS_FRONTEND_EVENT_SCENE_COLLECTION_CLEANUP
-        or event == obs.OBS_FRONTEND_EVENT_EXIT
-        or event == obs.OBS_FRONTEND_EVENT_SCRIPTING_SHUTDOWN then
+    if is_leaving_collection(event) then
         ignore_removals = true    -- OBS is about to remove all scenes
         trails, marked, pending_marks, in_program = {}, {}, nil, nil
         pending_action = nil
-    elseif event == obs.OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGED
-        or event == obs.OBS_FRONTEND_EVENT_FINISHED_LOADING then
+    elseif is_collection_ready(event) then
         ignore_removals = false
         trails = {}
         clear_marks()   -- the ones saved in the collection
@@ -1680,53 +2109,73 @@ end
 local function read_sequences(settings)
     local seqs = {}
     for _, line in ipairs(read_lines(settings)) do
-        seqs[#seqs + 1] = parse_sequence(line)
+        seqs[#seqs + 1] = { base_scene = line }
     end
     return seqs
 end
 
 local function apply_config(settings)
-    set_language(obs.obs_data_get_string(settings, LANGUAGE_KEY))
-    relabel_hotkeys(HOTKEYS)
-    fix_list(settings)
+    apply_common_config(settings, HOTKEYS)
     cfg.sequences = read_sequences(settings)
-    cfg.trail = obs.obs_data_get_bool(settings, TRAIL_KEY)
-    cfg.scope = obs.obs_data_get_string(settings, SCOPE_KEY)
-    if not cfg.trail then trails = {} end
-    in_program = nil   -- the list or the option may have changed
+    cfg.dot = obs.obs_data_get_bool(settings, DOT_KEY)
 end
 
 -- --------------------------------------------------------------------------
 -- Renaming scenes and sources in OBS
 -- --------------------------------------------------------------------------
 
--- Renames scenes 02, 03, ... (and their items) of a sequence whose base scene changed
--- its name, so that they keep belonging to the sequence
-local function rename_derived(old_seq, new_seq)
-    if old_seq.prefix == new_seq.prefix then return end  -- "Slide" <-> "Slide 1"
-    for _, c in ipairs(sequence_scenes(old_seq)) do
-        local name = c.name
-        if has_our_item(name) then   -- a scene made by hand is not renamed
-            new_seq.width = c.digits
-            local target = scene_name(new_seq, c.n, has_problem_mark(name))
-            local existing = obs.obs_get_source_by_name(target)
-            if existing then
-                obs.obs_source_release(existing)
-                log(obs.LOG_WARNING, new_seq.base_scene, MSG.not_renamed:format(name, target))
-            else
-                local item_src = scene_item_source(name)   -- found before renaming the scene
-                local scene = obs.obs_get_source_by_name(name)
-                if scene then
-                    obs.obs_source_set_name(scene, target)
-                    rename_in_trails(name, target)
-                    obs.obs_source_release(scene)
-                end
-                if item_src then  -- "<scene> · item 5" -> "<target> · item 5"
-                    local suffix = obs.obs_source_get_name(item_src):sub(#name + 1)
-                    obs.obs_source_set_name(item_src, target .. suffix)
-                    obs.obs_source_release(item_src)
-                end
+-- Renames a created scene and its item: "<scene> · item 5" -> "<target> · item 5".
+-- Returns false if the name is taken.
+local function rename_created(name, target, item_src)
+    local existing = obs.obs_get_source_by_name(target)
+    if existing then
+        obs.obs_source_release(existing)
+        return false
+    end
+    local scene = obs.obs_get_source_by_name(name)
+    if scene then
+        obs.obs_source_set_name(scene, target)
+        rename_in_trails(name, target)
+        obs.obs_source_release(scene)
+    end
+    local suffix = obs.obs_source_get_name(item_src):sub(#name + 1)
+    obs.obs_source_set_name(item_src, target .. suffix)
+    return true
+end
+
+-- The base scene, called `old_given` by the user, was renamed: scenes 02, 03, ... (and
+-- their items) with its name in theirs follow it, except the ones the user renamed.
+local function rename_derived(old_given, new)
+    local seq = { base_scene = new }
+    local base = base_of(seq)
+    local old_prefix, new_prefix = prefix_of(old_given), base.prefix
+    local numbered = "^" .. escape_pattern(old_prefix) .. "(%d.*)$"
+    local unnumbered = "^" .. escape_pattern(unnumbered_prefix(old_prefix)) .. "(.+)$"
+    local function renamed_along(name)
+        local dot = name:sub(1, #DOT) == DOT and DOT or ""
+        name = name:sub(#dot + 1)
+        local rest = name:match(numbered)
+        if rest then return dot .. new_prefix .. rest end
+        rest = name:match(unnumbered)
+        return rest and dot .. unnumbered_prefix(new_prefix) .. rest
+    end
+    base.prefix = old_prefix   -- to find the ones without notes
+    for _, c in ipairs(sequence_scenes(seq, base)) do
+        local item_src = c.ours and scene_item_source(c.name)   -- a scene made by hand stays
+        if item_src then
+            local noted = c.data.uuid ~= ""
+            local by_user = noted and c.data.name ~= c.name
+            local target = not by_user and renamed_along(c.name)
+            if target == c.name then target = nil end
+            local done = target and rename_created(c.name, target, item_src)
+            if target and not done then
+                log(obs.LOG_WARNING, new, MSG.not_renamed:format(c.name, target))
             end
+            if noted then
+                set_private(item_src, { [DATA.base_given] = base.given, [DATA.base_shown] = new,
+                                        [DATA.name] = done and target or c.data.name })
+            end
+            obs.obs_source_release(item_src)
         end
     end
 end
@@ -1741,11 +2190,17 @@ local function on_rename(cd)
     end
 
     local ok, err = pcall(function()
+        rename_in_trails(old, new)   -- a created scene stays in its sequence
         if not rename_in_list(config, old, new) then return end
-        rename_in_trails(old, new)
         clear_marks()   -- the sequence's scenes are found by the name without the mark
+        local src = find_source(new)
+        local old_given = src and given_name(src, old) or old
         renaming = true
-        rename_derived(parse_sequence(old), parse_sequence(new))
+        rename_derived(old_given, new)
+        if src then
+            show_name(src, new)   -- notes the new given name
+            obs.obs_source_release(src)
+        end
         apply_config(config)
         log(obs.LOG_INFO, nil, MSG.renamed:format(old, new))
     end)
@@ -1756,10 +2211,6 @@ end
 -- --------------------------------------------------------------------------
 -- Interface and script life cycle
 -- --------------------------------------------------------------------------
-
-function script_description()
-    return MSG.description .. "<br><small>" .. MSG.version:format(VERSION) .. "</small>"
-end
 
 -- Warning about the marks: draws attention until the user checks "Got it"; then it
 -- becomes discreet and the checkbox goes away (the OBS Defaults button brings both back)
@@ -1779,10 +2230,8 @@ local function adjust_trail_warning(props, settings)
 end
 
 function script_defaults(settings)
-    obs.obs_data_set_default_bool(settings, TRAIL_KEY, true)
-    obs.obs_data_set_default_string(settings, SCOPE_KEY, SCOPE_PREVIEW)
-    obs.obs_data_set_default_string(settings, LANGUAGE_KEY, "auto")
-    set_language(obs.obs_data_get_string(settings, LANGUAGE_KEY))
+    set_common_defaults(settings)
+    obs.obs_data_set_default_bool(settings, DOT_KEY, true)
 end
 
 function script_properties()
@@ -1791,6 +2240,9 @@ function script_properties()
     obs.obs_properties_add_text(props, "usage_info", label("usage_info", "usage"),
                                 obs.OBS_TEXT_INFO)
     add_list(props, config)
+    add_format_option(props, function(format)
+        obs.obs_property_list_add_string(format, MSG.format_scene, FORMAT_SCENE)
+    end)
     add_trail_option(props)
     local warning = obs.obs_properties_add_text(props, "trail_warning", MSG.trail_warning,
         obs.OBS_TEXT_INFO)
@@ -1804,6 +2256,7 @@ function script_properties()
     end)
     obs.obs_properties_add_text(props, "understood_spacer", " ", obs.OBS_TEXT_INFO)
     adjust_trail_warning(props, config)
+    obs.obs_properties_add_bool(props, DOT_KEY, label(DOT_KEY, "dot_option"))
     obs.obs_properties_add_button(props, "generate", label("generate", "generate_button"),
         function(ps) generate() update_warning(ps, config) return true end)
     obs.obs_properties_add_button(props, "clear_trail", label("clear_trail", "clear_button"),

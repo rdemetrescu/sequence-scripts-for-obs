@@ -13,6 +13,10 @@ First public version.
 - `sequence-to-sources.lua`: one source per numbered file, all in the same scene,
   with previous/next item buttons and hotkeys.
 - Image and Media (video) sources.
+- Files numbered at the end (`Slide1.JPG`) or at the start (`1 - Opening.mp4`). In the
+  latter, the rest of the file name goes into the name of the scene or source, in the
+  format you choose.
+- A dot before the names of the created scenes (`· Talk 02`), which can be turned off.
 - Trail marks on the last items shown, and a highlight on the visible item.
 - Hotkeys to generate, delete and clear the trail.
 - English and Portuguese (Brazil).
