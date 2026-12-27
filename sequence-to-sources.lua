@@ -78,9 +78,9 @@ longer touches it. Turning on an item's eye by hand also hides the others of the
 same sequence.
 
 Hotkeys "generate sources" and "delete created sources": no key is set by default.
-They act on the scene in the preview (or, outside Studio Mode, the selected one) or,
-with the option on the script screen, on all listed scenes; the buttons always act
-on all. The same protections apply.
+There are two of each: one acts on the scene in the preview (or, outside Studio Mode,
+the selected one), the other on all listed scenes, like the buttons. The same
+protections apply.
 
 Trail (on by default; turned off on the script screen): the last three items shown
 get a mark at the end of their names. The eye still shows the preview's item.
@@ -123,8 +123,7 @@ local VERSION = "dev"   -- set by the release build from the tag (v1.2.0 -> "1.2
 -- Private setting of the created sources with the item number: the name may not have it
 local NUMBER_KEY = "sequence_to_sources_number"
 
-local cfg = { scenes = {}, trail = false, highlight = false, scope = "preview",
-              name_format = "full" }
+local cfg = { scenes = {}, trail = false, highlight = false, name_format = "full" }
 local LIST_KEY = "scenes"           -- scene list in the settings
 local HIGHLIGHT_KEY = "highlight"   -- option to highlight the visible item
 local config = nil                  -- script settings (kept in script_load)
@@ -173,8 +172,6 @@ TEXTS["en-US"] = {
     format_label = "Names when the files start with a number",
     format_number = "02 - file name",
     format_name = "file name",
-    scope_label = "Hotkeys: Generate/Delete act on",
-    scope_tip = "Only for the hotkeys. The buttons above always act on the whole list.",
     summary_no_file = " (%d without a file)",
     loose_in_scene = "loose in the scene",
     in_group = "in the group '%s'",
@@ -205,12 +202,12 @@ TEXTS["en-US"] = {
     previous_hotkey = "Sequence to Sources: previous item (preview scene)",
     next_hotkey = "Sequence to Sources: next item (preview scene)",
     clear_hotkey = "Sequence to Sources: clear trail",
-    generate_hotkey = "Sequence to Sources: generate sources",
-    delete_hotkey = "Sequence to Sources: delete created sources",
+    generate_hotkey = "Sequence to Sources: generate sources (preview scene)",
+    generate_all_hotkey = "Sequence to Sources: generate sources (all listed scenes)",
+    delete_hotkey = "Sequence to Sources: delete created sources (preview scene)",
+    delete_all_hotkey = "Sequence to Sources: delete created sources (all listed scenes)",
     not_focused = "The preview scene is not in the list: nothing was done.",
     format_full = "02 - file name - text",
-    scope_preview = "Only the preview scene",
-    scope_all = "All listed scenes, like the buttons",
     renamed = "Renamed in OBS: '%s' -> '%s'. Scene list updated.",
     description = "<b>Sequence to Sources</b><br>Creates one source per numbered file in a "
         .. "folder, all in the same scene.<br>Requires OBS 30+. Back up your scene collection "
@@ -272,8 +269,6 @@ TEXTS["pt-BR"] = {
     format_label = "Nomes quando os arquivos começam com número",
     format_number = "02 - nome do arquivo",
     format_name = "nome do arquivo",
-    scope_label = "Atalhos: Gerar/Apagar agem em",
-    scope_tip = "Só para os atalhos. Os botões acima sempre agem na lista toda.",
     summary_no_file = " (%d sem arquivo)",
     loose_in_scene = "soltos na cena",
     in_group = "no grupo '%s'",
@@ -303,12 +298,12 @@ TEXTS["pt-BR"] = {
     previous_hotkey = "Sequence to Sources: item anterior (cena da pré-visualização)",
     next_hotkey = "Sequence to Sources: próximo item (cena da pré-visualização)",
     clear_hotkey = "Sequence to Sources: limpar rastro",
-    generate_hotkey = "Sequence to Sources: gerar fontes",
-    delete_hotkey = "Sequence to Sources: apagar fontes criadas",
+    generate_hotkey = "Sequence to Sources: gerar fontes (cena da pré-visualização)",
+    generate_all_hotkey = "Sequence to Sources: gerar fontes (todas as cenas da lista)",
+    delete_hotkey = "Sequence to Sources: apagar fontes criadas (cena da pré-visualização)",
+    delete_all_hotkey = "Sequence to Sources: apagar fontes criadas (todas as cenas da lista)",
     not_focused = "A cena da pré-visualização não está na lista: nada foi feito.",
     format_full = "02 - nome do arquivo - texto",
-    scope_preview = "Só na cena da pré-visualização",
-    scope_all = "Todas as cenas da lista, como os botões",
     renamed = "Renomeada no OBS: '%s' -> '%s'. Lista de cenas atualizada.",
     description = "<b>Sequence to Sources</b><br>Cria uma fonte por arquivo numerado de uma "
         .. "pasta, todas na mesma cena.<br>Requer OBS 30+. Faça um backup da coleção de cenas "
@@ -345,8 +340,8 @@ local MSG = {}
 --
 -- Depends on what each script defines before it: `obs`, VERSION, LIST_KEY, `cfg`,
 -- `renaming`, the texts (LOCALES, TEXTS and MSG, generated from locale/*.ini) and these
--- texts of each script's own section: description, list_label, trail_option, format_full,
--- scope_preview and scope_all.
+-- texts of each script's own section: description, list_label, trail_option and
+-- format_full.
 -- ==========================================================================
 
 local function trim(s)
@@ -1232,40 +1227,26 @@ local function add_format_option(props, add_own)
     redraw_with(FORMAT_KEY, function(format) draw_format_option(format, add_own) end)
 end
 
--- What the Generate and Delete hotkeys act on (the buttons act on all)
-local SCOPE_KEY = "hotkey_scope"
-local SCOPE_PREVIEW, SCOPE_ALL = "preview", "all"
-
-local function draw_scope_option(scope)
-    obs.obs_property_set_description(scope, MSG.scope_label)
-    obs.obs_property_set_long_description(scope, MSG.scope_tip)
-    obs.obs_property_list_clear(scope)
-    obs.obs_property_list_add_string(scope, MSG.scope_preview, SCOPE_PREVIEW)
-    obs.obs_property_list_add_string(scope, MSG.scope_all, SCOPE_ALL)
-end
-
-local function add_scope_option(props)
-    draw_scope_option(obs.obs_properties_add_list(props, SCOPE_KEY, "",
-        obs.OBS_COMBO_TYPE_LIST, obs.OBS_COMBO_FORMAT_STRING))
-    redraw_with(SCOPE_KEY, draw_scope_option)
-end
-
 -- The hotkey runs outside the UI thread, and scenes and sources can only be created,
 -- deleted and renamed on it. So the hotkey only stores the action and asks OBS to
 -- save; OBS calls script_save on the UI thread, which takes the action and runs it
 -- (like the trail marks).
-local pending_action = nil   -- "generate", "delete" or nil
+local pending_action = nil   -- { action, all } or nil
 
-local function request_action(action)
-    pending_action = action
-    obs.obs_frontend_save()   -- does not wait
+-- What a hotkey does (see register_hotkeys) to request an action: "generate" or "delete";
+-- all: on everything listed, not only the preview scene
+local function requests(action, all)
+    return function()
+        pending_action = { action = action, all = all }
+        obs.obs_frontend_save()   -- does not wait
+    end
 end
 
--- The requested action, which leaves the queue, or nil
+-- The requested action, which leaves the queue, and its `all`; or nil
 local function take_action()
-    local action = pending_action
+    local request = pending_action
     pending_action = nil
-    return action
+    if request then return request.action, request.all end
 end
 
 -- --------------------------------------------------------------------------
@@ -1278,7 +1259,6 @@ end
 
 local function set_common_defaults(settings)
     obs.obs_data_set_default_bool(settings, TRAIL_KEY, true)
-    obs.obs_data_set_default_string(settings, SCOPE_KEY, SCOPE_PREVIEW)
     obs.obs_data_set_default_string(settings, FORMAT_KEY, FORMAT_FULL)
     obs.obs_data_set_default_string(settings, LANGUAGE_KEY, "auto")
     set_language(obs.obs_data_get_string(settings, LANGUAGE_KEY))
@@ -1291,7 +1271,6 @@ local function apply_common_config(settings, hotkeys)
     relabel_hotkeys(hotkeys)
     fix_list(settings)
     cfg.trail = obs.obs_data_get_bool(settings, TRAIL_KEY)
-    cfg.scope = obs.obs_data_get_string(settings, SCOPE_KEY)
     cfg.name_format = obs.obs_data_get_string(settings, FORMAT_KEY)
     if not cfg.trail then trails = {} end
     in_program = nil   -- the list or the options may have changed
@@ -1982,12 +1961,12 @@ local function on_event(event)
 end
 
 -- Runs the action of a hotkey on the preview scene (outside Studio Mode, the current
--- one) or, depending on the option, on all listed scenes. The other sequence script may
--- share the delete key: whoever has nothing to delete stays silent, so that only the one
--- that acted (or refused) speaks.
-local function run_action(action)
+-- one) or, with `all`, on all listed scenes. The other sequence script may share the delete
+-- key: whoever has nothing to delete stays silent, so that only the one that acted (or
+-- refused) speaks.
+local function run_action(action, all)
     local names = cfg.scenes
-    if cfg.scope ~= SCOPE_ALL then
+    if not all then
         local src = target_scene()
         local name = src and unmarked(obs.obs_source_get_name(src)) or ""
         if src then obs.obs_source_release(src) end
@@ -2002,19 +1981,22 @@ local function run_action(action)
     if action == "generate" then generate(names) else delete_created(names, true) end
 end
 
-local HOTKEYS = {
-    { key = "generate_hotkey", action = function() request_action("generate") end,
-      text = "generate_hotkey" },
-    { key = "delete_hotkey", action = function() request_action("delete") end,
-      text = "delete_hotkey" },
-    { key = "previous_hotkey", action = function() navigate(-1) end,
-      text = "previous_hotkey" },
-    { key = "next_hotkey", action = function() navigate(1) end,
-      text = "next_hotkey" },
-    { key = "clear_trail_hotkey", action = clear_trail,
-      text = "clear_hotkey" },
+local HOTKEYS = {   -- the names never change
+    { key = "generate_hotkey", name = "sequence_to_sources.generate_hotkey",
+      action = requests("generate"), text = "generate_hotkey" },
+    { key = "generate_all_hotkey", name = "sequence_to_sources.generate_all_hotkey",
+      action = requests("generate", true), text = "generate_all_hotkey" },
+    { key = "delete_hotkey", name = "sequence_to_sources.delete_hotkey",
+      action = requests("delete"), text = "delete_hotkey" },
+    { key = "delete_all_hotkey", name = "sequence_to_sources.delete_all_hotkey",
+      action = requests("delete", true), text = "delete_all_hotkey" },
+    { key = "previous_hotkey", name = "sequence_to_sources.previous_hotkey",
+      action = function() navigate(-1) end, text = "previous_hotkey" },
+    { key = "next_hotkey", name = "sequence_to_sources.next_hotkey",
+      action = function() navigate(1) end, text = "next_hotkey" },
+    { key = "clear_trail_hotkey", name = "sequence_to_sources.clear_trail_hotkey",
+      action = clear_trail, text = "clear_hotkey" },
 }
-for _, h in ipairs(HOTKEYS) do h.name = "sequence_to_sources." .. h.key end   -- never changes
 
 -- --------------------------------------------------------------------------
 -- Reading and writing the configuration
@@ -2128,7 +2110,6 @@ function script_properties()
         function() clear_trail() return false end)
     obs.obs_properties_add_button(props, "delete", label("delete", "delete_button"),
         function(ps) delete_created() update_warning(ps, config) return true end)
-    add_scope_option(props)
     return props
 end
 
@@ -2149,8 +2130,8 @@ end
 -- Called by OBS on the UI thread, when saving the collection
 function script_save(settings)
     save_hotkeys(settings, HOTKEYS)
-    local action = take_action()
-    if action and not paused then run_action(action) end
+    local action, all = take_action()
+    if action and not paused then run_action(action, all) end
     if paused or not pending_marks then return end
     local marks = pending_marks
     pending_marks = nil

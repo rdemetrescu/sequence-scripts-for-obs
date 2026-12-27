@@ -18,5 +18,6 @@ First public version.
   format you choose.
 - A dot before the names of the created scenes (`· Talk 02`), which can be turned off.
 - Trail marks on the last items shown, and a highlight on the visible item.
-- Hotkeys to generate, delete and clear the trail.
+- Hotkeys to generate and delete, either for the preview scene or for the whole list, and
+  to clear the trail.
 - English and Portuguese (Brazil).

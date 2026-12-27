@@ -323,7 +323,6 @@ Script: `sequence-to-scenes.lua`. From a base scene, it creates the scenes
 | **✨ Generate all scenes of the sequences** | Creates (or recreates) the scenes of all sequences in the list. |
 | **🧹 Clear trail** | Removes the trail marks, except the one of the scene on air. |
 | **❌ Delete created scenes (from 2 on)** | Removes the scenes created by the script in the listed sequences, without recreating them. The base scene stays. |
-| **Hotkeys: Generate/Delete act on** | What the [hotkeys](#hotkeys-for-generate-and-delete) act on: only the preview scene's sequence (default) or all listed sequences. The buttons always act on all. |
 
 ### Base scenes and names
 
@@ -403,15 +402,17 @@ the script does not touch scenes it did not create.
 ### Hotkeys for Generate and Delete
 
 In **Settings → Hotkeys**, type `Sequence to Scenes` in the filter. Besides
-`clear trail`, there are `generate scenes` and `delete created scenes`. No key comes
-set: choose a combination that is hard to press by accident.
+`clear trail`, there are two hotkeys for `generate scenes` and two for
+`delete created scenes`. No key comes set: choose combinations that are hard to press by
+accident.
 
-- By default they act only on the sequence of the **preview scene**: its base scene or
-  any scene generated from it (`Talk 05` acts on `Talk`). Outside Studio Mode, Delete
-  uses the selected scene. With the option **Hotkeys: Generate/Delete act on** set to
-  *All listed sequences, like the buttons*, they act on all.
-- If the preview scene is not part of any listed sequence, nothing happens; when
-  generating, the log says so.
+- **(preview scene's sequence)** acts only on the sequence of the preview scene: its base
+  scene or any scene generated from it (`Talk 05` acts on `Talk`). Outside Studio Mode,
+  Delete uses the selected scene.
+- **(all listed sequences)** acts on the whole list, like the buttons, whatever is in the
+  preview.
+- With the first one, if the preview scene is not part of any listed sequence, nothing
+  happens; when generating, the log says so.
 - The same safeguards as the buttons apply (nothing on air is changed, Studio Mode is
   needed to generate).
 - Some combinations already belong to OBS, such as Ctrl + Shift + C (copy filters). On
@@ -536,11 +537,11 @@ Logo
 > recording or using the virtual camera. If you only show the scene on a projector,
 > Generate and Delete go back to item 1. Turn on Studio Mode to have the protection.
 
-Generate and Delete also have hotkeys (`Sequence to Sources: generate sources` and
-`delete created sources`), with no key set by default. They act only on the
-**preview scene** (outside Studio Mode, the selected one) or, with the option
-**Hotkeys: Generate/Delete act on** set to *All listed scenes, like the buttons*, on all of
-them. If the scene is not in the list, nothing happens; when generating, the log says so.
+Generate and Delete also have hotkeys, two of each, with no key set by default:
+
+- **(preview scene)** acts only on the preview scene (outside Studio Mode, the selected
+  one). If it is not in the list, nothing happens; when generating, the log says so.
+- **(all listed scenes)** acts on the whole list, like the buttons.
 
 ### Previous / next item
 
@@ -619,7 +620,7 @@ sources script.
 | The source '…', created by this script, is also in the scene '…' | Remove the source from that other scene. |
 | The scene '…', created by this script, is inside the scene '…' | Remove the created scene from that other scene. |
 | 'Slide 08 🚨🚨🚨' was created without a file | Repeated or missing number in the folder. Fix it and generate again. |
-| The preview scene is not part of any listed sequence / The preview scene is not in the list | The Generate hotkey acts only on the preview scene. Select a scene of the list in the preview, or set the hotkeys to act on all. The Delete hotkey says nothing in this case. |
+| The preview scene is not part of any listed sequence / The preview scene is not in the list | This Generate hotkey acts only on the preview scene. Select a scene of the list in the preview, or use the hotkey for all. The Delete hotkey says nothing in this case. |
 
 ## Reporting bugs
 

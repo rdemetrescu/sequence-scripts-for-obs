@@ -77,11 +77,10 @@ without recreating them. The same protections apply: only scenes created by the
 script, and no sequence with a scene 02+ on air (the base scene may be on air).
 
 Hotkeys (Settings > Hotkeys, filter "Sequence to Scenes"): generate scenes, delete
-created scenes and clear trail. No key is set by default. Generate and Delete act on
-the sequence of the preview scene (its base scene or a scene generated from it;
-outside Studio Mode, Delete uses the selected scene) or, with the option on the script
-screen, on all listed sequences; the buttons always act on all. The same protections
-apply.
+created scenes and clear trail. No key is set by default. Generate and Delete have two
+hotkeys each: one acts on the sequence of the preview scene (its base scene or a scene
+generated from it; outside Studio Mode, Delete uses the selected scene), the other on
+all listed sequences, like the buttons. The same protections apply.
 
 Hotkeys to put a scene straight into Program are a separate script, Direct to
 Program: https://github.com/rdemetrescu/direct-to-program-for-obs
@@ -102,8 +101,7 @@ for _, field in ipairs({ "uuid", "number", "name", "base_uuid", "base_given", "b
 end
 
 -- sequences = list of { base_scene, width }; the width comes from the reference
-local cfg = { sequences = {}, trail = false, scope = "preview", name_format = "full",
-              dot = false }
+local cfg = { sequences = {}, trail = false, name_format = "full", dot = false }
 local LIST_KEY = "sequences"   -- scene list in the settings
 local FORMAT_SCENE = "scene"   -- name format that only this script has
 local DOT_KEY = "dot"          -- option to put DOT before the names of the created scenes
@@ -154,8 +152,6 @@ TEXTS["en-US"] = {
     format_label = "Names when the files start with a number",
     format_number = "02 - file name",
     format_name = "file name",
-    scope_label = "Hotkeys: Generate/Delete act on",
-    scope_tip = "Only for the hotkeys. The buttons above always act on the whole list.",
     summary_no_file = " (%d without a file)",
     no_reference = "No reference in the base scene. Rename the source of the first item to the "
         .. "pattern '1 - text (REF)' (e.g. '01 - slides (REF)').",
@@ -170,15 +166,15 @@ TEXTS["en-US"] = {
         .. "vanish from there. Remove it from that scene. Nothing was changed in this sequence.",
     summary = "%d items: %d scenes removed, %d created",
     base_missing = "Base scene not found.",
-    generate_hotkey = "Sequence to Scenes: generate scenes",
-    delete_hotkey = "Sequence to Scenes: delete created scenes",
+    generate_hotkey = "Sequence to Scenes: generate scenes (preview scene's sequence)",
+    generate_all_hotkey = "Sequence to Scenes: generate scenes (all listed sequences)",
+    delete_hotkey = "Sequence to Scenes: delete created scenes (preview scene's sequence)",
+    delete_all_hotkey = "Sequence to Scenes: delete created scenes (all listed sequences)",
     clear_hotkey = "Sequence to Scenes: clear trail",
     not_focused = "The preview scene is not part of any listed sequence: nothing was done.",
     format_full = "Scene 02 - file name",
     format_scene = "Scene - file name",
     dot_option = "Start the names of the created scenes with a dot (·)",
-    scope_preview = "Only the preview scene's sequence",
-    scope_all = "All listed sequences, like the buttons",
     no_sequences = "No sequence configured.",
     need_studio = "Turn on Studio Mode before generating.",
     same_prefix = "Sequences with the same prefix: %s. Nothing was changed in them.",
@@ -241,8 +237,6 @@ TEXTS["pt-BR"] = {
     format_label = "Nomes quando os arquivos começam com número",
     format_number = "02 - nome do arquivo",
     format_name = "nome do arquivo",
-    scope_label = "Atalhos: Gerar/Apagar agem em",
-    scope_tip = "Só para os atalhos. Os botões acima sempre agem na lista toda.",
     summary_no_file = " (%d sem arquivo)",
     no_reference = "Nenhuma referência na cena base. Renomeie a fonte do primeiro item para o "
         .. "padrão '1 - texto (REF)' (ex.: '01 - slides (REF)').",
@@ -256,16 +250,16 @@ TEXTS["pt-BR"] = {
         .. "lá. Tire a cena de lá. Nada foi alterado nesta sequência.",
     summary = "%d itens: %d cenas removidas, %d criadas",
     base_missing = "Cena base não encontrada.",
-    generate_hotkey = "Sequence to Scenes: gerar cenas",
-    delete_hotkey = "Sequence to Scenes: apagar cenas criadas",
+    generate_hotkey = "Sequence to Scenes: gerar cenas (sequência da pré-visualização)",
+    generate_all_hotkey = "Sequence to Scenes: gerar cenas (todas as sequências da lista)",
+    delete_hotkey = "Sequence to Scenes: apagar cenas criadas (sequência da pré-visualização)",
+    delete_all_hotkey = "Sequence to Scenes: apagar cenas criadas (todas as sequências da lista)",
     clear_hotkey = "Sequence to Scenes: limpar rastro",
     not_focused = "A cena da pré-visualização não faz parte de nenhuma sequência da lista: nada "
         .. "foi feito.",
     format_full = "Cena 02 - nome do arquivo",
     format_scene = "Cena - nome do arquivo",
     dot_option = "Começar o nome das cenas geradas com um ponto (·)",
-    scope_preview = "Só na sequência da cena da pré-visualização",
-    scope_all = "Todas as sequências da lista, como os botões",
     no_sequences = "Nenhuma sequência configurada.",
     need_studio = "Ligue o Modo estúdio antes de gerar.",
     same_prefix = "Sequências com o mesmo prefixo: %s. Nada foi alterado nelas.",
@@ -302,8 +296,8 @@ local MSG = {}
 --
 -- Depends on what each script defines before it: `obs`, VERSION, LIST_KEY, `cfg`,
 -- `renaming`, the texts (LOCALES, TEXTS and MSG, generated from locale/*.ini) and these
--- texts of each script's own section: description, list_label, trail_option, format_full,
--- scope_preview and scope_all.
+-- texts of each script's own section: description, list_label, trail_option and
+-- format_full.
 -- ==========================================================================
 
 local function trim(s)
@@ -1189,40 +1183,26 @@ local function add_format_option(props, add_own)
     redraw_with(FORMAT_KEY, function(format) draw_format_option(format, add_own) end)
 end
 
--- What the Generate and Delete hotkeys act on (the buttons act on all)
-local SCOPE_KEY = "hotkey_scope"
-local SCOPE_PREVIEW, SCOPE_ALL = "preview", "all"
-
-local function draw_scope_option(scope)
-    obs.obs_property_set_description(scope, MSG.scope_label)
-    obs.obs_property_set_long_description(scope, MSG.scope_tip)
-    obs.obs_property_list_clear(scope)
-    obs.obs_property_list_add_string(scope, MSG.scope_preview, SCOPE_PREVIEW)
-    obs.obs_property_list_add_string(scope, MSG.scope_all, SCOPE_ALL)
-end
-
-local function add_scope_option(props)
-    draw_scope_option(obs.obs_properties_add_list(props, SCOPE_KEY, "",
-        obs.OBS_COMBO_TYPE_LIST, obs.OBS_COMBO_FORMAT_STRING))
-    redraw_with(SCOPE_KEY, draw_scope_option)
-end
-
 -- The hotkey runs outside the UI thread, and scenes and sources can only be created,
 -- deleted and renamed on it. So the hotkey only stores the action and asks OBS to
 -- save; OBS calls script_save on the UI thread, which takes the action and runs it
 -- (like the trail marks).
-local pending_action = nil   -- "generate", "delete" or nil
+local pending_action = nil   -- { action, all } or nil
 
-local function request_action(action)
-    pending_action = action
-    obs.obs_frontend_save()   -- does not wait
+-- What a hotkey does (see register_hotkeys) to request an action: "generate" or "delete";
+-- all: on everything listed, not only the preview scene
+local function requests(action, all)
+    return function()
+        pending_action = { action = action, all = all }
+        obs.obs_frontend_save()   -- does not wait
+    end
 end
 
--- The requested action, which leaves the queue, or nil
+-- The requested action, which leaves the queue, and its `all`; or nil
 local function take_action()
-    local action = pending_action
+    local request = pending_action
     pending_action = nil
-    return action
+    if request then return request.action, request.all end
 end
 
 -- --------------------------------------------------------------------------
@@ -1235,7 +1215,6 @@ end
 
 local function set_common_defaults(settings)
     obs.obs_data_set_default_bool(settings, TRAIL_KEY, true)
-    obs.obs_data_set_default_string(settings, SCOPE_KEY, SCOPE_PREVIEW)
     obs.obs_data_set_default_string(settings, FORMAT_KEY, FORMAT_FULL)
     obs.obs_data_set_default_string(settings, LANGUAGE_KEY, "auto")
     set_language(obs.obs_data_get_string(settings, LANGUAGE_KEY))
@@ -1248,7 +1227,6 @@ local function apply_common_config(settings, hotkeys)
     relabel_hotkeys(hotkeys)
     fix_list(settings)
     cfg.trail = obs.obs_data_get_bool(settings, TRAIL_KEY)
-    cfg.scope = obs.obs_data_get_string(settings, SCOPE_KEY)
     cfg.name_format = obs.obs_data_get_string(settings, FORMAT_KEY)
     if not cfg.trail then trails = {} end
     in_program = nil   -- the list or the options may have changed
@@ -2050,17 +2028,17 @@ end
 -- --------------------------------------------------------------------------
 
 -- Runs the action of a hotkey on the sequence of the preview scene (a base scene or
--- one generated from it; outside Studio Mode, the selected scene) or, depending on the
--- option, on all of them. The other sequence script may share the delete key: whoever
+-- one generated from it; outside Studio Mode, the selected scene) or, with `all`, on all
+-- of them. The other sequence script may share the delete key: whoever
 -- has nothing to delete stays silent, so that only the one that acted (or refused) speaks.
-local function run_action(action)
+local function run_action(action, all)
     local studio = obs.obs_frontend_preview_program_mode_active()
     if action == "generate" and not studio then
         generate()   -- only says that Studio Mode is needed
         return
     end
     local seqs = cfg.sequences
-    if cfg.scope ~= SCOPE_ALL then
+    if not all then
         local name = unmarked(studio and preview_scene_name() or program_scene_name())
         local base = sequence_of_scene(name)
         seqs = {}
@@ -2077,11 +2055,15 @@ local function run_action(action)
     if action == "generate" then generate(seqs) else delete_created(seqs, true) end
 end
 
-local HOTKEYS = {
+local HOTKEYS = {   -- the names never change
     { key = "generate_hotkey", name = "sequence_to_scenes.generate",
-      action = function() request_action("generate") end, text = "generate_hotkey" },
+      action = requests("generate"), text = "generate_hotkey" },
+    { key = "generate_all_hotkey", name = "sequence_to_scenes.generate_all",
+      action = requests("generate", true), text = "generate_all_hotkey" },
     { key = "delete_hotkey", name = "sequence_to_scenes.delete",
-      action = function() request_action("delete") end, text = "delete_hotkey" },
+      action = requests("delete"), text = "delete_hotkey" },
+    { key = "delete_all_hotkey", name = "sequence_to_scenes.delete_all",
+      action = requests("delete", true), text = "delete_all_hotkey" },
     { key = "clear_trail_hotkey", name = "sequence_to_scenes.clear_trail",
       action = clear_trail, text = "clear_hotkey" },
 }
@@ -2263,7 +2245,6 @@ function script_properties()
         function() clear_trail() return false end)
     obs.obs_properties_add_button(props, "delete", label("delete", "delete_button"),
         function(ps) delete_created() update_warning(ps, config) return true end)
-    add_scope_option(props)
     return props
 end
 
@@ -2288,8 +2269,8 @@ end
 -- Called by OBS on the UI thread, when saving the collection
 function script_save(settings)
     save_hotkeys(settings, HOTKEYS)
-    local action = take_action()
-    if action and not ignore_removals then run_action(action) end
+    local action, all = take_action()
+    if action and not ignore_removals then run_action(action, all) end
     if ignore_removals or not pending_marks then return end
     local marks = pending_marks
     pending_marks = nil

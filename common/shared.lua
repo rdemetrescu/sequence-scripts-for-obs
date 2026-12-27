@@ -5,8 +5,8 @@
 --
 -- Depends on what each script defines before it: `obs`, VERSION, LIST_KEY, `cfg`,
 -- `renaming`, the texts (LOCALES, TEXTS and MSG, generated from locale/*.ini) and these
--- texts of each script's own section: description, list_label, trail_option, format_full,
--- scope_preview and scope_all.
+-- texts of each script's own section: description, list_label, trail_option and
+-- format_full.
 -- ==========================================================================
 -- Alone, this file does not see those definitions nor who uses its functions:
 ---@diagnostic disable: undefined-global, unused-local, unused-function
@@ -894,40 +894,26 @@ local function add_format_option(props, add_own)
     redraw_with(FORMAT_KEY, function(format) draw_format_option(format, add_own) end)
 end
 
--- What the Generate and Delete hotkeys act on (the buttons act on all)
-local SCOPE_KEY = "hotkey_scope"
-local SCOPE_PREVIEW, SCOPE_ALL = "preview", "all"
-
-local function draw_scope_option(scope)
-    obs.obs_property_set_description(scope, MSG.scope_label)
-    obs.obs_property_set_long_description(scope, MSG.scope_tip)
-    obs.obs_property_list_clear(scope)
-    obs.obs_property_list_add_string(scope, MSG.scope_preview, SCOPE_PREVIEW)
-    obs.obs_property_list_add_string(scope, MSG.scope_all, SCOPE_ALL)
-end
-
-local function add_scope_option(props)
-    draw_scope_option(obs.obs_properties_add_list(props, SCOPE_KEY, "",
-        obs.OBS_COMBO_TYPE_LIST, obs.OBS_COMBO_FORMAT_STRING))
-    redraw_with(SCOPE_KEY, draw_scope_option)
-end
-
 -- The hotkey runs outside the UI thread, and scenes and sources can only be created,
 -- deleted and renamed on it. So the hotkey only stores the action and asks OBS to
 -- save; OBS calls script_save on the UI thread, which takes the action and runs it
 -- (like the trail marks).
-local pending_action = nil   -- "generate", "delete" or nil
+local pending_action = nil   -- { action, all } or nil
 
-local function request_action(action)
-    pending_action = action
-    obs.obs_frontend_save()   -- does not wait
+-- What a hotkey does (see register_hotkeys) to request an action: "generate" or "delete";
+-- all: on everything listed, not only the preview scene
+local function requests(action, all)
+    return function()
+        pending_action = { action = action, all = all }
+        obs.obs_frontend_save()   -- does not wait
+    end
 end
 
--- The requested action, which leaves the queue, or nil
+-- The requested action, which leaves the queue, and its `all`; or nil
 local function take_action()
-    local action = pending_action
+    local request = pending_action
     pending_action = nil
-    return action
+    if request then return request.action, request.all end
 end
 
 -- --------------------------------------------------------------------------
@@ -940,7 +926,6 @@ end
 
 local function set_common_defaults(settings)
     obs.obs_data_set_default_bool(settings, TRAIL_KEY, true)
-    obs.obs_data_set_default_string(settings, SCOPE_KEY, SCOPE_PREVIEW)
     obs.obs_data_set_default_string(settings, FORMAT_KEY, FORMAT_FULL)
     obs.obs_data_set_default_string(settings, LANGUAGE_KEY, "auto")
     set_language(obs.obs_data_get_string(settings, LANGUAGE_KEY))
@@ -953,7 +938,6 @@ local function apply_common_config(settings, hotkeys)
     relabel_hotkeys(hotkeys)
     fix_list(settings)
     cfg.trail = obs.obs_data_get_bool(settings, TRAIL_KEY)
-    cfg.scope = obs.obs_data_get_string(settings, SCOPE_KEY)
     cfg.name_format = obs.obs_data_get_string(settings, FORMAT_KEY)
     if not cfg.trail then trails = {} end
     in_program = nil   -- the list or the options may have changed
