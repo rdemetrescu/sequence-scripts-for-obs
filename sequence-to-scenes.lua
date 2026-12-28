@@ -50,8 +50,9 @@ For each sequence:
   4. New scenes are copies of the base scene with the item replaced, keeping
      position, size, crop, filters, visibility and layer order. The other
      elements (camera, logo...) stay the SAME sources. Only the other items
-     of the reference's sequence, "2 - <text>", "3 - <text>"..., are not
-     copied, if they exist in the base scene.
+     of the reference's sequence, if they exist in the base scene, are not
+     copied: "2 - <text>", "3 - <text>"... and the sources created by
+     sequence-to-sources.lua, whatever their names.
   5. Each new scene goes right below the previous one in the scene list
      (OBS 30+ inserts new scenes below the selected scene). Since everything
      is recreated, scenes dragged out of order go back in place.
@@ -298,6 +299,9 @@ local MSG = {}
 -- `renaming`, the texts (LOCALES, TEXTS and MSG, generated from locale/*.ini) and these
 -- texts of each script's own section: description, list_label, trail_option and
 -- format_full.
+--
+-- direct-to-program.lua, in its own repository, has a similar copy of the scene list,
+-- language and hotkey routines: a fix here may be needed there too.
 -- ==========================================================================
 
 local function trim(s)
@@ -509,6 +513,23 @@ local function add_language_option(props)
     end)
 end
 
+-- A warning on screen, hidden until set_warning gives it a text
+local function add_warning(props, name)
+    local warning = obs.obs_properties_add_text(props, name, "", obs.OBS_TEXT_INFO)
+    obs.obs_property_text_set_info_type(warning, obs.OBS_TEXT_INFO_WARNING)
+    obs.obs_property_set_visible(warning, false)
+end
+
+-- Changes the text of a warning ("" hides it). Returns true if it changed and the screen
+-- must be redrawn.
+local function set_warning(props, name, text)
+    local warning = obs.obs_properties_get(props, name)
+    if (obs.obs_property_description(warning) or "") == text then return false end
+    obs.obs_property_set_description(warning, text)
+    obs.obs_property_set_visible(warning, text ~= "")
+    return true
+end
+
 -- Shows on screen the listed names that match no scene and the ones removed as
 -- duplicates (or hides the warning). Returns true if the warning changed and the
 -- screen must be redrawn.
@@ -525,16 +546,13 @@ local function update_warning(props, settings)
         sentences[#sentences + 1] = MSG.duplicate_removed .. in_bold(duplicates) .. "."
         duplicates = {}
     end
-    local text = table.concat(sentences, "<br>")
-    local warning = obs.obs_properties_get(props, "name_warning")
-    if (obs.obs_property_description(warning) or "") == text then return false end
-    obs.obs_property_set_description(warning, text)
-    obs.obs_property_set_visible(warning, text ~= "")
-    return true
+    return set_warning(props, "name_warning", table.concat(sentences, "<br>"))
 end
 
--- Puts the scene list on screen and, below it, the warning about bad names
-local function add_list(props, settings)
+-- Puts the scene list on screen and, below it, the warning about bad names.
+-- also(props) (optional): updates another warning when the list is edited; returns true if
+-- it changed
+local function add_list(props, settings, also)
     local list = obs.obs_properties_add_editable_list(props, LIST_KEY,
         label(LIST_KEY, "list_label"), obs.OBS_EDITABLE_LIST_TYPE_STRINGS, nil, nil)
     -- List edited: OBS already called script_update, which fixed old and
@@ -542,11 +560,11 @@ local function add_list(props, settings)
     obs.obs_property_set_modified_callback(list, function(ps, _, new_settings)
         local redraw = list_fixed
         list_fixed = false
-        return update_warning(ps, new_settings) or redraw
+        local changed = update_warning(ps, new_settings)
+        local also_changed = also and also(ps)
+        return changed or also_changed or redraw
     end)
-    local warning = obs.obs_properties_add_text(props, "name_warning", "", obs.OBS_TEXT_INFO)
-    obs.obs_property_text_set_info_type(warning, obs.OBS_TEXT_INFO_WARNING)
-    obs.obs_property_set_visible(warning, false)
+    add_warning(props, "name_warning")
     redraw_with("name_warning", function(_, ps, s) update_warning(ps, s) end)
     if settings then update_warning(props, settings) end
 end
@@ -723,6 +741,23 @@ local function for_each_scene(f)
     end)
     obs.source_list_release(scenes)
     if not ok then abort(err) end
+end
+
+-- Scene the hotkeys act on: the one in the preview or, outside Studio Mode, the selected
+-- one (with a reference; the caller releases it) or nil
+local function target_scene()
+    if obs.obs_frontend_preview_program_mode_active() then
+        return obs.obs_frontend_get_current_preview_scene()
+    end
+    return obs.obs_frontend_get_current_scene()
+end
+
+-- Name of the source, which is released ("" if nil)
+local function take_name(src)
+    if not src then return "" end
+    local name = obs.obs_source_get_name(src)
+    obs.obs_source_release(src)
+    return name
 end
 
 -- Is some source or scene of `names` ({ [name] = true }) inside a scene that is not in
@@ -1232,6 +1267,10 @@ local function apply_common_config(settings, hotkeys)
     in_program = nil   -- the list or the options may have changed
 end
 
+-- true while switching collections and when closing OBS: the scenes come and go, and the
+-- script must not react. Each script sets it in its on_event.
+local paused = false
+
 -- Is OBS about to remove all scenes (another collection, or closing)?
 local function is_leaving_collection(event)
     return event == obs.OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGING
@@ -1371,11 +1410,7 @@ end
 -- --------------------------------------------------------------------------
 
 local function program_scene_name()
-    local src = obs.obs_frontend_get_current_scene()
-    if not src then return "" end
-    local name = obs.obs_source_get_name(src)
-    obs.obs_source_release(src)
-    return name
+    return take_name(obs.obs_frontend_get_current_scene())
 end
 
 -- Name of a scene's item source: "<scene> · item <file number>"
@@ -1498,16 +1533,9 @@ end
 -- The scene `except` (optional) does not count.
 local function sources_in_use(except)
     local used = {}
-    local function walk(scene)
-        for_each_item(scene, function(item, _, name)
-            used[name] = true
-            if obs.obs_sceneitem_is_group(item) then
-                walk(obs.obs_sceneitem_group_get_scene(item))
-            end
-        end)
-    end
-    for_each_scene(function(scene, name)
-        if unmarked(name) ~= except then walk(scene) end
+    for_each_scene(function(scene, scene_name_)
+        if unmarked(scene_name_) == except then return end
+        for_each_item_with_groups(scene, function(_, _, name) used[name] = true end)
     end)
     return used
 end
@@ -1571,13 +1599,9 @@ local function delete_orphan_items()
     return deleted
 end
 
--- When switching collections or closing OBS, all scenes are removed: at those
--- moments the script must not react to removals.
-local ignore_removals = false
-
 -- Scene deleted by hand: deletes along the item the script created for it
 local function on_remove(cd)
-    if ignore_removals then return end
+    if paused then return end
     local src = obs.calldata_source(cd, "source")
     local scene = src and obs.obs_scene_from_source(src)
     if not scene then return end   -- not a scene
@@ -1842,7 +1866,7 @@ local function apply_marks(marks)
 end
 
 local function check_trails()
-    if ignore_removals then return end
+    if paused then return end
     local current = cfg.trail and unmarked(program_scene_name())
     if current == in_program then   -- nothing changed
         request_marks()             -- insists, if OBS has not served the last request yet
@@ -1916,15 +1940,6 @@ local function split_conflicts()
     return free, conflicts
 end
 
--- Name of the scene in the preview ("" if none)
-local function preview_scene_name()
-    local prev = obs.obs_frontend_get_current_preview_scene()
-    if not prev then return "" end
-    local name = obs.obs_source_get_name(prev)
-    obs.obs_source_release(prev)
-    return name
-end
-
 -- The scene in the preview and its sequence (or, if it is in none, the first one acted
 -- on), for restore_preview
 local function note_preview(seqs)
@@ -1956,11 +1971,11 @@ end
 local function generate(seqs)
     if #cfg.sequences == 0 then
         log(obs.LOG_ERROR, nil, MSG.no_sequences)
-        return false
+        return
     end
     if not obs.obs_frontend_preview_program_mode_active() then
         log(obs.LOG_ERROR, nil, MSG.need_studio)
-        return false
+        return
     end
     seqs = seqs or cfg.sequences
     local free, conflicts = split_conflicts()
@@ -1980,7 +1995,6 @@ local function generate(seqs)
     local orphans = delete_orphan_items()
     if orphans > 0 then log(obs.LOG_INFO, nil, MSG.orphans:format(orphans)) end
     restore_preview(preview)
-    return true
 end
 
 -- Deletes the scenes 02+ created by the script in the sequences of `seqs` (default:
@@ -1989,7 +2003,7 @@ end
 local function delete_created(seqs, quiet)
     if #cfg.sequences == 0 then
         log(obs.LOG_ERROR, nil, MSG.no_sequences)
-        return false
+        return
     end
     seqs = seqs or cfg.sequences
     clear_marks()
@@ -2020,7 +2034,6 @@ local function delete_created(seqs, quiet)
     end
     delete_orphan_items()
     restore_preview(preview)
-    return true
 end
 
 -- --------------------------------------------------------------------------
@@ -2032,14 +2045,13 @@ end
 -- of them. The other sequence script may share the delete key: whoever
 -- has nothing to delete stays silent, so that only the one that acted (or refused) speaks.
 local function run_action(action, all)
-    local studio = obs.obs_frontend_preview_program_mode_active()
-    if action == "generate" and not studio then
+    if action == "generate" and not obs.obs_frontend_preview_program_mode_active() then
         generate()   -- only says that Studio Mode is needed
         return
     end
     local seqs = cfg.sequences
     if not all then
-        local name = unmarked(studio and preview_scene_name() or program_scene_name())
+        local name = unmarked(take_name(target_scene()))
         local base = sequence_of_scene(name)
         seqs = {}
         for _, seq in ipairs(cfg.sequences) do
@@ -2074,11 +2086,11 @@ local HOTKEYS = {   -- the names never change
 
 local function on_event(event)
     if is_leaving_collection(event) then
-        ignore_removals = true    -- OBS is about to remove all scenes
+        paused = true    -- OBS is about to remove all scenes
         trails, marked, pending_marks, in_program = {}, {}, nil, nil
         pending_action = nil
     elseif is_collection_ready(event) then
-        ignore_removals = false
+        paused = false
         trails = {}
         clear_marks()   -- the ones saved in the collection
     end
@@ -2263,15 +2275,15 @@ function script_unload()
     local sh = obs.obs_get_signal_handler()
     obs.signal_handler_disconnect(sh, "source_rename", on_rename)
     obs.signal_handler_disconnect(sh, "source_remove", on_remove)
-    if not ignore_removals then clear_marks() end   -- script removed or reloaded
+    if not paused then clear_marks() end   -- script removed or reloaded
 end
 
 -- Called by OBS on the UI thread, when saving the collection
 function script_save(settings)
     save_hotkeys(settings, HOTKEYS)
     local action, all = take_action()
-    if action and not ignore_removals then run_action(action, all) end
-    if ignore_removals or not pending_marks then return end
+    if action and not paused then run_action(action, all) end
+    if paused or not pending_marks then return end
     local marks = pending_marks
     pending_marks = nil
     skip_lonely_bases(marks)

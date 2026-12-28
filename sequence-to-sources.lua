@@ -342,6 +342,9 @@ local MSG = {}
 -- `renaming`, the texts (LOCALES, TEXTS and MSG, generated from locale/*.ini) and these
 -- texts of each script's own section: description, list_label, trail_option and
 -- format_full.
+--
+-- direct-to-program.lua, in its own repository, has a similar copy of the scene list,
+-- language and hotkey routines: a fix here may be needed there too.
 -- ==========================================================================
 
 local function trim(s)
@@ -553,6 +556,23 @@ local function add_language_option(props)
     end)
 end
 
+-- A warning on screen, hidden until set_warning gives it a text
+local function add_warning(props, name)
+    local warning = obs.obs_properties_add_text(props, name, "", obs.OBS_TEXT_INFO)
+    obs.obs_property_text_set_info_type(warning, obs.OBS_TEXT_INFO_WARNING)
+    obs.obs_property_set_visible(warning, false)
+end
+
+-- Changes the text of a warning ("" hides it). Returns true if it changed and the screen
+-- must be redrawn.
+local function set_warning(props, name, text)
+    local warning = obs.obs_properties_get(props, name)
+    if (obs.obs_property_description(warning) or "") == text then return false end
+    obs.obs_property_set_description(warning, text)
+    obs.obs_property_set_visible(warning, text ~= "")
+    return true
+end
+
 -- Shows on screen the listed names that match no scene and the ones removed as
 -- duplicates (or hides the warning). Returns true if the warning changed and the
 -- screen must be redrawn.
@@ -569,16 +589,13 @@ local function update_warning(props, settings)
         sentences[#sentences + 1] = MSG.duplicate_removed .. in_bold(duplicates) .. "."
         duplicates = {}
     end
-    local text = table.concat(sentences, "<br>")
-    local warning = obs.obs_properties_get(props, "name_warning")
-    if (obs.obs_property_description(warning) or "") == text then return false end
-    obs.obs_property_set_description(warning, text)
-    obs.obs_property_set_visible(warning, text ~= "")
-    return true
+    return set_warning(props, "name_warning", table.concat(sentences, "<br>"))
 end
 
--- Puts the scene list on screen and, below it, the warning about bad names
-local function add_list(props, settings)
+-- Puts the scene list on screen and, below it, the warning about bad names.
+-- also(props) (optional): updates another warning when the list is edited; returns true if
+-- it changed
+local function add_list(props, settings, also)
     local list = obs.obs_properties_add_editable_list(props, LIST_KEY,
         label(LIST_KEY, "list_label"), obs.OBS_EDITABLE_LIST_TYPE_STRINGS, nil, nil)
     -- List edited: OBS already called script_update, which fixed old and
@@ -586,11 +603,11 @@ local function add_list(props, settings)
     obs.obs_property_set_modified_callback(list, function(ps, _, new_settings)
         local redraw = list_fixed
         list_fixed = false
-        return update_warning(ps, new_settings) or redraw
+        local changed = update_warning(ps, new_settings)
+        local also_changed = also and also(ps)
+        return changed or also_changed or redraw
     end)
-    local warning = obs.obs_properties_add_text(props, "name_warning", "", obs.OBS_TEXT_INFO)
-    obs.obs_property_text_set_info_type(warning, obs.OBS_TEXT_INFO_WARNING)
-    obs.obs_property_set_visible(warning, false)
+    add_warning(props, "name_warning")
     redraw_with("name_warning", function(_, ps, s) update_warning(ps, s) end)
     if settings then update_warning(props, settings) end
 end
@@ -767,6 +784,23 @@ local function for_each_scene(f)
     end)
     obs.source_list_release(scenes)
     if not ok then abort(err) end
+end
+
+-- Scene the hotkeys act on: the one in the preview or, outside Studio Mode, the selected
+-- one (with a reference; the caller releases it) or nil
+local function target_scene()
+    if obs.obs_frontend_preview_program_mode_active() then
+        return obs.obs_frontend_get_current_preview_scene()
+    end
+    return obs.obs_frontend_get_current_scene()
+end
+
+-- Name of the source, which is released ("" if nil)
+local function take_name(src)
+    if not src then return "" end
+    local name = obs.obs_source_get_name(src)
+    obs.obs_source_release(src)
+    return name
 end
 
 -- Is some source or scene of `names` ({ [name] = true }) inside a scene that is not in
@@ -1276,6 +1310,10 @@ local function apply_common_config(settings, hotkeys)
     in_program = nil   -- the list or the options may have changed
 end
 
+-- true while switching collections and when closing OBS: the scenes come and go, and the
+-- script must not react. Each script sets it in its on_event.
+local paused = false
+
 -- Is OBS about to remove all scenes (another collection, or closing)?
 local function is_leaving_collection(event)
     return event == obs.OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGING
@@ -1339,8 +1377,8 @@ local function scene_references(scene)
     return r
 end
 
--- A scene has a single reference: with two, the hotkeys, the trail and the item shown
--- would be ambiguous. Use one scene per sequence.
+-- "'01 - a (REF)', '01 - b (REF)'", for the warnings about a scene with more than one
+-- reference: the hotkeys, the trail and the item shown would be ambiguous in it
 local function reference_names(refs)
     local names = {}
     for _, ref in ipairs(refs) do names[#names + 1] = "'" .. ref.name .. "'" end
@@ -1698,11 +1736,10 @@ end
 local function generate(names)
     if #cfg.scenes == 0 then
         log(obs.LOG_ERROR, nil, MSG.no_scenes)
-        return false
+        return
     end
     clear_marks()   -- from here on names are compared without the mark
     for _, name in ipairs(names or cfg.scenes) do process_scene(name) end
-    return true
 end
 
 -- Deletes, without recreating, all sources created by the script in the scene
@@ -1744,24 +1781,15 @@ end
 local function delete_created(names, quiet)
     if #cfg.scenes == 0 then
         log(obs.LOG_ERROR, nil, MSG.no_scenes)
-        return false
+        return
     end
     clear_marks()
     for _, name in ipairs(names or cfg.scenes) do delete_from_scene(name, quiet) end
-    return true
 end
 
 -- --------------------------------------------------------------------------
 -- Navigation: previous / next item in the preview scene
 -- --------------------------------------------------------------------------
-
--- Scene the hotkeys act on (with a reference; the caller releases it) or nil
-local function target_scene()
-    if obs.obs_frontend_preview_program_mode_active() then
-        return obs.obs_frontend_get_current_preview_scene()
-    end
-    return obs.obs_frontend_get_current_scene()
-end
 
 -- Items of the scene and of its groups, bottom to top (a group's right after it).
 -- Returns the items and the OBS lists, which the caller releases with
@@ -1907,7 +1935,6 @@ end
 -- signal: the signal would come through the UI thread and, coinciding with a hotkey,
 -- one would wait for the other and OBS would freeze.
 local last_look = nil      -- { scene = name, visible = { [item key] = true } }
-local paused = false       -- while switching collections and when closing OBS
 
 local function check_eyes()
     with_target_scene(function(scene_name, sequences)
@@ -1967,9 +1994,7 @@ end
 local function run_action(action, all)
     local names = cfg.scenes
     if not all then
-        local src = target_scene()
-        local name = src and unmarked(obs.obs_source_get_name(src)) or ""
-        if src then obs.obs_source_release(src) end
+        local name = unmarked(take_name(target_scene()))
         if not in_list(name) then
             if action ~= "delete" then
                 log(obs.LOG_INFO, name ~= "" and name or nil, MSG.not_focused)
@@ -2061,12 +2086,7 @@ local function update_refs_warning(props)
             sentences[#sentences + 1] = MSG.refs_warning:format(scene_name, reference_names(refs))
         end
     end
-    local text = table.concat(sentences, "<br>")
-    local warning = obs.obs_properties_get(props, "refs_warning")
-    if (obs.obs_property_description(warning) or "") == text then return false end
-    obs.obs_property_set_description(warning, text)
-    obs.obs_property_set_visible(warning, text ~= "")
-    return true
+    return set_warning(props, "refs_warning", table.concat(sentences, "<br>"))
 end
 
 function script_properties()
@@ -2074,22 +2094,10 @@ function script_properties()
     add_language_option(props)   -- first: whoever does not read the language finds it
     obs.obs_properties_add_text(props, "usage_info", label("usage_info", "usage"),
                                 obs.OBS_TEXT_INFO)
-    add_list(props, config)
-    local refs_warning = obs.obs_properties_add_text(props, "refs_warning", "",
-                                                     obs.OBS_TEXT_INFO)
-    obs.obs_property_text_set_info_type(refs_warning, obs.OBS_TEXT_INFO_WARNING)
-    obs.obs_property_set_visible(refs_warning, false)
+    add_list(props, config, update_refs_warning)
+    add_warning(props, "refs_warning")
     update_refs_warning(props)
     redraw_with("refs_warning", function(_, ps) update_refs_warning(ps) end)
-    -- Same handling as the shared block's list (add_list), plus the warning above
-    obs.obs_property_set_modified_callback(obs.obs_properties_get(props, LIST_KEY),
-        function(ps, _, new_settings)
-            local redraw = list_fixed
-            list_fixed = false
-            local a = update_warning(ps, new_settings)
-            local b = update_refs_warning(ps)
-            return a or b or redraw
-        end)
     add_format_option(props)
     add_trail_option(props)
     obs.obs_properties_add_bool(props, HIGHLIGHT_KEY, label(HIGHLIGHT_KEY, "highlight_option"))

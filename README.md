@@ -132,16 +132,17 @@ at the end or at the start of the name:
 | Good for | Slides exported all at once | Files named by hand, each one different |
 | Rest of the name | Must be the same in all files | Free: it [names the scene or source](#names-from-the-files) |
 | Separator (space, `-` or `_`) | Optional, and may vary: `Slide1` = `Slide 1` = `Slide-1` | At least one, or a dot: `3 Final`, `3-Final`, `3_Final`, `3. Final` |
-| Extension | The same as the reference's | Any video or, with an Image reference, any image |
+| Extension | The same as the reference's | Any video or audio file or, with an Image reference, any image |
 
 In both:
 
 - Case does not matter (`.JPG` = `.jpg`).
 - Leading zeros are optional (`Slide2` and `Slide02` both work; `10` comes after
   `9`).
-- Other files in the folder are ignored. With the number at the start, any other image or
-  video that starts with a number and a separator joins the sequence: keep the files in a
-  folder of their own.
+- Other files in the folder are ignored. With the number at the start, any other file of
+  the reference's type that starts with a number and a separator joins the sequence. For a
+  Media source that includes audio files: `2 - Song.mp3` next to `2 - Interview.mp4` is a
+  [repeated number](#repeated-or-missing-number). Keep the files in a folder of their own.
 - The number of the reference's file is the starting point. With the reference on
   `foobar-2.jpg`, item 2 gets `foobar-3.jpg`, item 3 gets `foobar-4.jpg`, and
   `foobar-1.jpg` is ignored.
@@ -648,10 +649,11 @@ tested the scripts in OBS Studio.
 The two scripts are single files, ready to load in OBS, but part of them is built:
 
 ```
-common/shared.lua     code shared by both scripts
-locale/en-US.ini      texts, one file per language: [shared] goes into both
-locale/pt-BR.ini      scripts, and each script has its own section
-tools/sync.py         copies common/ and locale/ into the scripts
+common/shared.lua       code shared by both scripts
+locale/en-US.ini        texts, one file per language: [shared] goes into both
+locale/pt-BR.ini        scripts, and each script has its own section
+tools/sync.py           copies common/ and locale/ into the scripts
+tools/release_notes.py  notes of a version, from CHANGELOG.md (used by the release)
 ```
 
 Code that is the same in both scripts goes in `common/shared.lua`, never repeated in
