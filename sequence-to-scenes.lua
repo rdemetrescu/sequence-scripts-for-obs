@@ -375,6 +375,14 @@ local function write_lines(settings, lines)
     obs.obs_data_array_release(arr)
 end
 
+local function scene_exists(name)
+    local src = find_source(name)
+    if not src then return false end
+    local exists = obs.obs_scene_from_source(src) ~= nil   -- may be a source's name
+    obs.obs_source_release(src)
+    return exists
+end
+
 -- The Scripts window does not redraw the list when a scene is renamed: it keeps
 -- showing the old name and, if the user edits the list like that, OBS writes the
 -- old name back. Here old names are replaced by the current ones, and duplicated
@@ -388,11 +396,7 @@ local function fix_list(settings)
         local current = name
         for _ = 1, 20 do   -- follows renames in a row (A -> B -> C)
             if not renamed[current] then break end
-            local src = find_source(current)
-            if src then   -- a scene with this name exists: it wins
-                obs.obs_source_release(src)
-                break
-            end
+            if scene_exists(current) then break end   -- it wins over the rename
             current = renamed[current]
         end
         if seen[current] then
@@ -422,14 +426,6 @@ local function rename_in_list(settings, old, new)
         end
     end
     return false
-end
-
-local function scene_exists(name)
-    local src = find_source(name)
-    if not src then return false end
-    local exists = obs.obs_scene_from_source(src) ~= nil   -- may be a source's name
-    obs.obs_source_release(src)
-    return exists
 end
 
 -- "<b>name</b>, <b>name</b>": the warning text is shown as HTML
