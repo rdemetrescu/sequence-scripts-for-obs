@@ -62,8 +62,9 @@ For the reference of each listed scene:
      the middle) the source is created WITHOUT a file, with "🚨🚨🚨" after the
      number and a warning in the log. Once the folder is fixed, the next Generate
      solves it.
-  6. Renaming a listed scene or a reference in OBS is followed by the script. The
-     created sources get the new name on the next Generate.
+  6. Renaming a listed scene or a reference in OBS is followed by the script. A new
+     text in the reference goes to the names of the created sources, except the ones
+     you renamed.
 
 Navigation: the "previous item" and "next item" buttons and hotkeys show one item
 of the sequence at a time and hide the others. The same pair of hotkeys works for
@@ -122,6 +123,8 @@ local VERSION = "dev"   -- set by the release build from the tag (v1.2.0 -> "1.2
 
 -- Private setting of the created sources with the item number: the name may not have it
 local NUMBER_KEY = "sequence_to_sources_number"
+-- And with the name the script gave them, to know the ones the user renamed
+local NAME_KEY = "sequence_to_sources_name"
 
 local cfg = { scenes = {}, trail = false, highlight = false, name_format = "full" }
 local LIST_KEY = "scenes"           -- scene list in the settings
@@ -173,6 +176,7 @@ TEXTS["en-US"] = {
     format_number = "02 - file name",
     format_name = "file name",
     summary_no_file = " (%d without a file)",
+    not_renamed = "Did not rename '%s': '%s' already exists.",
     loose_in_scene = "loose in the scene",
     in_group = "in the group '%s'",
     many_refs = "More than one reference in the scene; leave only one",
@@ -270,6 +274,7 @@ TEXTS["pt-BR"] = {
     format_number = "02 - nome do arquivo",
     format_name = "nome do arquivo",
     summary_no_file = " (%d sem arquivo)",
+    not_renamed = "Não renomeei '%s': '%s' já existe.",
     loose_in_scene = "soltos na cena",
     in_group = "no grupo '%s'",
     many_refs = "Mais de uma referência na cena; deixe só uma",
@@ -1623,7 +1628,7 @@ local function create_source(scene, ref_item, ref_name, name, file, position, k)
 
     local ok, err = pcall(function()
         mark(src, ref_name)
-        set_private(src, { [NUMBER_KEY] = k })
+        set_private(src, { [NUMBER_KEY] = k, [NAME_KEY] = name })
         local item = obs.obs_scene_add(scene, src)
         if not item then fail(MSG.not_added:format(name)) end
         obs.obs_sceneitem_set_visible(item, false)   -- only item 1 stays visible
@@ -2063,6 +2068,62 @@ end
 -- Renaming scenes and sources in OBS
 -- --------------------------------------------------------------------------
 
+-- Name of a created source when the text of its reference changes, or nil if it stays:
+--   "02 - talk"             -> "02 - event"
+--   "02 - Interview - talk" -> "02 - Interview - event" or, without a text, "02 - Interview"
+local function name_with_text(name, old_text, new_text)
+    local tail = " - " .. old_text
+    if old_text == "" or name:sub(-#tail) ~= tail then return nil end
+    local start = name:sub(1, -#tail - 1)
+    if not start:match("^%d+") then return nil end
+    if new_text ~= "" then return start .. " - " .. new_text end
+    return start:match("^%d+ %- ") and start or nil   -- only the number would be left
+end
+
+-- Gives a created source (`current`: its name in OBS, maybe with a mark) the new text of
+-- its reference, unless the user renamed it or the name is taken
+local function rename_created(current, old_text, new_text)
+    local name = unmarked(current)
+    local target = name_with_text(name, old_text, new_text)
+    local src = target and obs.obs_get_source_by_name(current)
+    if not src then return end
+    local noted = get_private(src, NAME_KEY)   -- "" if created by a version without it
+    if noted == "" or noted == name then
+        local existing = find_source(target)
+        if existing then
+            obs.obs_source_release(existing)
+            log(obs.LOG_WARNING, nil, MSG.not_renamed:format(name, target))
+        else
+            renaming = true
+            obs.obs_source_set_name(src, target .. current:sub(#name + 1))
+            renaming = false
+            set_private(src, { [NAME_KEY] = target })
+            trail.rename(name, target)
+        end
+    end
+    obs.obs_source_release(src)
+end
+
+-- The source `ref` was called `old` and is now `new` (without the marks, which its name in
+-- OBS may still have). If it is a reference, the created sources stay tied to it, and its
+-- new text goes to their names.
+local function follow_reference(ref, old, new)
+    local created = {}
+    for_each_scene(function(scene)
+        for_each_item_with_groups(scene, function(_, src, name)
+            if reference_of(src) == old then
+                mark(src, new)
+                created[#created + 1] = name
+            end
+        end)
+    end)
+    if #created == 0 then return end
+    local old_text = parse_reference(given_name(ref, old))
+    local new_text = parse_reference(given_name(ref, new))
+    if not old_text or not new_text or old_text == new_text then return end
+    for _, name in ipairs(created) do rename_created(name, old_text, new_text) end
+end
+
 local function on_rename(cd)
     if renaming or not config then return end
     local old, new = rename_names(cd)
@@ -2073,12 +2134,7 @@ local function on_rename(cd)
     end
 
     local ok, err = pcall(function()
-        -- Reference renamed: the created sources stay tied to it
-        for_each_scene(function(scene)
-            for_each_item_with_groups(scene, function(_, src)
-                if reference_of(src) == old then mark(src, new) end
-            end)
-        end)
+        follow_reference(obs.calldata_source(cd, "source"), old, new)
         trail.rename(old, new)
         trail.recheck()   -- the new name may have come without the mark
         with_eye = {}

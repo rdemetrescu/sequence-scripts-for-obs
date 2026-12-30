@@ -17,6 +17,7 @@ First public version.
   latter, the rest of the file name goes into the name of the scene or source, in the
   format you choose.
 - A dot before the names of the created scenes (`· Talk 02`), which can be turned off.
+- Renaming the base scene or the reference renames the created scenes or sources along.
 - Trail marks on the last items shown, and a highlight on the visible item.
 - Hotkeys to generate and delete, either for the preview scene or for the whole list, and
   to clear the trail.

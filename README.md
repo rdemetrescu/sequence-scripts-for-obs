@@ -185,7 +185,8 @@ the base scene `Event` and the reference `01 - videos (REF)`:
   added to **their** names: `Event` becomes `Event - Opening`, and `01 - videos (REF)`
   becomes `01 - Opening - videos (REF)`. **❌ Delete** gives them back the names you chose.
   You can rename them meanwhile: `Event - Opening` → `Party - Opening` makes `Party` the
-  name you chose, and the created scenes follow it.
+  name you chose, and the created scenes follow it. The same goes for the reference and
+  the created sources.
 - An item without a description (`3.mp4`) or [without a file](#repeated-or-missing-number)
   keeps the usual name (`Event 03`), whatever the format.
 - Without a text in the reference, the default format of the sources script gives
@@ -499,6 +500,17 @@ with the reference on `5.jpg`:
 - Files that start with a number can [name the sources](#names-from-the-files).
 - The new sources copy position, size, crop, filters and lock from the reference.
 
+#### Renaming the reference
+
+The created sources are renamed along: `01 - talk (REF)` → `01 - event (REF)` takes
+`02 - talk` to `02 - event` etc. This also works with an item on air. Some keep their names:
+
+- the ones you renamed yourself;
+- the ones without the text in their names, in the shorter [formats](#names-from-the-files);
+- the ones whose new name is already taken in OBS; the log says which.
+
+If the new name is outside the pattern (e.g. without `(REF)`), no source is renamed.
+
 #### Items inside a group
 
 The reference may sit loose in the scene or inside an OBS **group**. The created
@@ -616,6 +628,7 @@ sources script.
 | The numbering jumps too far up to '…' | Remove from the folder the file that is not part of the sequence. |
 | 'Slide 05' is on air / '05 - slides' is on air | Put scene 1 (the base scene) or item 1, or another scene, in Program and try again. |
 | These scenes have the sequence's name but were not created by this script | Scenes made by hand. Rename or delete them. |
+| Did not rename '…': '…' already exists. | You renamed the base scene or the reference, and this created item could not follow it. Free the name and generate again. |
 | A scene or source already exists with the name of … | Rename or delete whatever is taking the name. In the sources script, it may be the same text used in two references. |
 | More than one item would be called … | Two files have the same description. Rename one of them or choose a [name format](#names-from-the-files) with the number. |
 | The source '…', created by this script, is also in the scene '…' | Remove the source from that other scene. |

@@ -154,6 +154,7 @@ TEXTS["en-US"] = {
     format_number = "02 - file name",
     format_name = "file name",
     summary_no_file = " (%d without a file)",
+    not_renamed = "Did not rename '%s': '%s' already exists.",
     no_reference = "No reference in the base scene. Rename the source of the first item to the "
         .. "pattern '1 - text (REF)' (e.g. '01 - slides (REF)').",
     many_references = "There is more than one reference in the base scene: %s. Leave only one "
@@ -183,7 +184,6 @@ TEXTS["en-US"] = {
     on_air_delete = "'%s' is on air. Put scene 1 (the base scene) or another scene in Program and "
         .. "try again. Nothing was deleted in this sequence.",
     deleted = "%d scenes deleted.",
-    not_renamed = "Did not rename '%s': '%s' already exists.",
     renamed = "Renamed in OBS: '%s' -> '%s'. Sequence list updated.",
     description = "<b>Sequence to Scenes</b><br>Creates one scene per numbered file in a folder, "
         .. "from a base scene.<br>Requires OBS 30+ and <b>Studio Mode</b>. Back up your scene "
@@ -239,6 +239,7 @@ TEXTS["pt-BR"] = {
     format_number = "02 - nome do arquivo",
     format_name = "nome do arquivo",
     summary_no_file = " (%d sem arquivo)",
+    not_renamed = "Não renomeei '%s': '%s' já existe.",
     no_reference = "Nenhuma referência na cena base. Renomeie a fonte do primeiro item para o "
         .. "padrão '1 - texto (REF)' (ex.: '01 - slides (REF)').",
     many_references = "Há mais de uma referência na cena base: %s. Deixe só uma com (REF) no nome.",
@@ -268,7 +269,6 @@ TEXTS["pt-BR"] = {
     on_air_delete = "'%s' está no ar. Ponha a cena 1 (a cena base) ou outra cena no Programa e "
         .. "tente de novo. Nada foi apagado nesta sequência.",
     deleted = "%d cenas apagadas.",
-    not_renamed = "Não renomeei '%s': '%s' já existe.",
     renamed = "Renomeada no OBS: '%s' -> '%s'. Lista de sequências atualizada.",
     description = "<b>Sequence to Scenes</b><br>Cria uma cena por arquivo numerado de uma pasta, "
         .. "a partir de uma cena base.<br>Requer OBS 30+ e o <b>Modo estúdio</b>. Faça um backup "
