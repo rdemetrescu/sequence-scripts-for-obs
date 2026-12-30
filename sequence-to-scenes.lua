@@ -414,8 +414,10 @@ local function fix_list(settings)
     end
 end
 
--- A scene was renamed in OBS: change the name in the list. Returns true if it was there.
+-- A source was renamed in OBS: if it is a scene, change the name in the list. Returns true
+-- if it was there.
 local function rename_in_list(settings, old, new)
+    if not scene_exists(new) then return false end   -- another source with the name of a row
     local lines = read_lines(settings)
     for i, name in ipairs(lines) do
         if name == old then
