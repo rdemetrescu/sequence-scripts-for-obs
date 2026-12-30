@@ -43,9 +43,9 @@ local function unmarked(name)
 end
 
 -- Scene or source with this name, with or without a mark (with a reference; the
--- caller releases it) or nil. `lookup` is the OBS function that finds the exact name.
-local function find_source(name, lookup)
-    lookup = lookup or obs.obs_get_source_by_name
+-- caller releases it) or nil
+local function find_source(name)
+    local lookup = obs.obs_get_source_by_name
     for _ = 1, 2 do   -- the mark may change during the search
         local src = lookup(name)
         if src ~= nil then return src end
@@ -810,60 +810,93 @@ local ITEM_PROPS = {
 
 local INTERVAL_MS = 100   -- of the timer that checks what is being shown
 
--- Trail of the last items shown, per sequence
+-- Trail of the last items shown, per sequence, and the marks to put on the names. Each
+-- script finds out what is in Program and changes the names; only the functions of `trail`
+-- touch what is kept here.
 local TRAIL_KEY = "trail"   -- option in the settings
-local trails = {}           -- [sequence] = names shown, from the last to the oldest
+local trail = {}
+do
+    local shown = {}      -- [sequence] = names shown, from the last to the oldest
+    local seen = nil      -- what the last check saw in Program; nil = check again
+    -- Renaming can only be done on the UI thread: the OBS source list changes the row's
+    -- text on the thread of whoever renamed, and outside the UI that leaves old names on
+    -- screen or crashes OBS. The timer runs on another thread, so it only stores here the
+    -- marks to apply and asks OBS to save; OBS calls script_save on the UI thread, and that
+    -- is where the names change. (Each changed name would make OBS save the collection
+    -- anyway.)
+    local requested = nil   -- { [name] = mark } or nil
 
--- What the last check saw in Program, in each script's own form; nil = check again
-local in_program = nil
+    -- Something changed besides Program: the next check looks at everything again
+    function trail.recheck() seen = nil end
 
--- Forgets the items shown. May come from the hotkey thread: whoever touches the names is
--- the next check, which keeps marked only what is on air.
-local function clear_trail()
-    trails, in_program = {}, nil
-end
+    -- Forgets the items shown. May come from the hotkey thread: whoever touches the names
+    -- is the next check, which keeps marked only what is on air.
+    function trail.clear() shown, seen = {}, nil end
 
--- Puts `name` at the start of the trail, without repeating and within the maximum size
-local function add_to_trail(sequence, name)
-    local new = { name }
-    for _, previous in ipairs(trails[sequence] or {}) do
-        if previous ~= name and #new < #TRAIL_MARKS then new[#new + 1] = previous end
-    end
-    trails[sequence] = new
-end
+    -- The same, of one sequence
+    function trail.forget(sequence) shown[sequence], seen = nil, nil end
 
--- A source or scene changed its name in OBS: the trail follows
-local function rename_in_trails(old, new)
-    if trails[old] then trails[new], trails[old] = trails[old], nil end
-    for _, trail in pairs(trails) do
-        for i, name in ipairs(trail) do
-            if name == old then trail[i] = new end
+    -- A source or scene changed its name in OBS: the trail follows
+    function trail.rename(old, new)
+        if shown[old] then shown[new], shown[old] = shown[old], nil end
+        for _, names in pairs(shown) do
+            for i, name in ipairs(names) do
+                if name == old then names[i] = new end
+            end
         end
     end
-end
 
--- { [name] = mark } of all trails; on_air = { [name] = true } of the ones shown now
-local function trail_marks(on_air)
-    local marks = {}
-    for _, trail in pairs(trails) do
-        for i, name in ipairs(trail) do
-            marks[name] = on_air[name] and MARK_ON_AIR or TRAIL_MARKS[i]
+    -- `names` (a list) are in Program; owners = { [name] = its sequence }. Only the
+    -- sequences in Program keep their trail, or all of them if there is none.
+    -- Returns the marks, { [name] = mark }.
+    function trail.show(names, owners)
+        local on_air, kept = {}, {}
+        for _, name in ipairs(names) do
+            on_air[name] = true
+            if owners[name] then kept[owners[name]] = shown[owners[name]] or {} end
         end
+        if next(kept) then shown = kept end
+        for _, name in ipairs(names) do
+            if owners[name] then   -- goes to the start, without repeating
+                local new = { name }
+                for _, previous in ipairs(shown[owners[name]]) do
+                    if previous ~= name and #new < #TRAIL_MARKS then new[#new + 1] = previous end
+                end
+                shown[owners[name]] = new
+            end
+        end
+        local marks = {}
+        for _, items in pairs(shown) do
+            for i, name in ipairs(items) do
+                marks[name] = on_air[name] and MARK_ON_AIR or TRAIL_MARKS[i]
+            end
+        end
+        return marks
     end
-    return marks
-end
 
--- Renaming can only be done on the UI thread: the OBS source list changes the row's
--- text on the thread of whoever renamed, and outside the UI that leaves old names on
--- screen or crashes OBS. The timer runs on another thread, so it only stores here the
--- marks to apply and asks OBS to save; OBS calls script_save on the UI thread, and that
--- is where the names change. (Each changed name would make OBS save the collection
--- anyway.)
-local pending_marks = nil   -- { [name] = mark } or nil
+    -- Is `now` (what the check sees in Program, in each script's own form) different from
+    -- the last time? If not, insists on the request OBS may not have served yet.
+    function trail.changed(now)
+        if now ~= seen then return true end
+        if requested then obs.obs_frontend_save() end   -- does not wait
+        return false
+    end
 
-local function request_marks(marks)
-    pending_marks = marks or pending_marks
-    if pending_marks then obs.obs_frontend_save() end   -- does not wait
+    -- End of a check that saw `now`: requests `marks` (nil: no name to change)
+    function trail.request(now, marks)
+        seen, requested = now, marks or requested
+        if marks then obs.obs_frontend_save() end   -- does not wait
+    end
+
+    -- The requested marks, which leave the queue, or nil
+    function trail.take()
+        local marks = requested
+        requested = nil
+        return marks
+    end
+
+    -- Drops the request: the names are about to change, and the next check starts over
+    function trail.cancel() requested, seen = nil, nil end
 end
 
 local function draw_trail_option(option)
@@ -971,8 +1004,8 @@ local function apply_common_config(settings, hotkeys)
     fix_list(settings)
     cfg.trail = obs.obs_data_get_bool(settings, TRAIL_KEY)
     cfg.name_format = obs.obs_data_get_string(settings, FORMAT_KEY)
-    if not cfg.trail then trails = {} end
-    in_program = nil   -- the list or the options may have changed
+    if not cfg.trail then trail.clear() end
+    trail.recheck()   -- the list or the options may have changed
 end
 
 -- true while switching collections and when closing OBS: the scenes come and go, and the

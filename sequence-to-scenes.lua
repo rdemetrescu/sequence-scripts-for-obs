@@ -333,9 +333,9 @@ local function unmarked(name)
 end
 
 -- Scene or source with this name, with or without a mark (with a reference; the
--- caller releases it) or nil. `lookup` is the OBS function that finds the exact name.
-local function find_source(name, lookup)
-    lookup = lookup or obs.obs_get_source_by_name
+-- caller releases it) or nil
+local function find_source(name)
+    local lookup = obs.obs_get_source_by_name
     for _ = 1, 2 do   -- the mark may change during the search
         local src = lookup(name)
         if src ~= nil then return src end
@@ -1100,60 +1100,93 @@ local ITEM_PROPS = {
 
 local INTERVAL_MS = 100   -- of the timer that checks what is being shown
 
--- Trail of the last items shown, per sequence
+-- Trail of the last items shown, per sequence, and the marks to put on the names. Each
+-- script finds out what is in Program and changes the names; only the functions of `trail`
+-- touch what is kept here.
 local TRAIL_KEY = "trail"   -- option in the settings
-local trails = {}           -- [sequence] = names shown, from the last to the oldest
+local trail = {}
+do
+    local shown = {}      -- [sequence] = names shown, from the last to the oldest
+    local seen = nil      -- what the last check saw in Program; nil = check again
+    -- Renaming can only be done on the UI thread: the OBS source list changes the row's
+    -- text on the thread of whoever renamed, and outside the UI that leaves old names on
+    -- screen or crashes OBS. The timer runs on another thread, so it only stores here the
+    -- marks to apply and asks OBS to save; OBS calls script_save on the UI thread, and that
+    -- is where the names change. (Each changed name would make OBS save the collection
+    -- anyway.)
+    local requested = nil   -- { [name] = mark } or nil
 
--- What the last check saw in Program, in each script's own form; nil = check again
-local in_program = nil
+    -- Something changed besides Program: the next check looks at everything again
+    function trail.recheck() seen = nil end
 
--- Forgets the items shown. May come from the hotkey thread: whoever touches the names is
--- the next check, which keeps marked only what is on air.
-local function clear_trail()
-    trails, in_program = {}, nil
-end
+    -- Forgets the items shown. May come from the hotkey thread: whoever touches the names
+    -- is the next check, which keeps marked only what is on air.
+    function trail.clear() shown, seen = {}, nil end
 
--- Puts `name` at the start of the trail, without repeating and within the maximum size
-local function add_to_trail(sequence, name)
-    local new = { name }
-    for _, previous in ipairs(trails[sequence] or {}) do
-        if previous ~= name and #new < #TRAIL_MARKS then new[#new + 1] = previous end
-    end
-    trails[sequence] = new
-end
+    -- The same, of one sequence
+    function trail.forget(sequence) shown[sequence], seen = nil, nil end
 
--- A source or scene changed its name in OBS: the trail follows
-local function rename_in_trails(old, new)
-    if trails[old] then trails[new], trails[old] = trails[old], nil end
-    for _, trail in pairs(trails) do
-        for i, name in ipairs(trail) do
-            if name == old then trail[i] = new end
+    -- A source or scene changed its name in OBS: the trail follows
+    function trail.rename(old, new)
+        if shown[old] then shown[new], shown[old] = shown[old], nil end
+        for _, names in pairs(shown) do
+            for i, name in ipairs(names) do
+                if name == old then names[i] = new end
+            end
         end
     end
-end
 
--- { [name] = mark } of all trails; on_air = { [name] = true } of the ones shown now
-local function trail_marks(on_air)
-    local marks = {}
-    for _, trail in pairs(trails) do
-        for i, name in ipairs(trail) do
-            marks[name] = on_air[name] and MARK_ON_AIR or TRAIL_MARKS[i]
+    -- `names` (a list) are in Program; owners = { [name] = its sequence }. Only the
+    -- sequences in Program keep their trail, or all of them if there is none.
+    -- Returns the marks, { [name] = mark }.
+    function trail.show(names, owners)
+        local on_air, kept = {}, {}
+        for _, name in ipairs(names) do
+            on_air[name] = true
+            if owners[name] then kept[owners[name]] = shown[owners[name]] or {} end
         end
+        if next(kept) then shown = kept end
+        for _, name in ipairs(names) do
+            if owners[name] then   -- goes to the start, without repeating
+                local new = { name }
+                for _, previous in ipairs(shown[owners[name]]) do
+                    if previous ~= name and #new < #TRAIL_MARKS then new[#new + 1] = previous end
+                end
+                shown[owners[name]] = new
+            end
+        end
+        local marks = {}
+        for _, items in pairs(shown) do
+            for i, name in ipairs(items) do
+                marks[name] = on_air[name] and MARK_ON_AIR or TRAIL_MARKS[i]
+            end
+        end
+        return marks
     end
-    return marks
-end
 
--- Renaming can only be done on the UI thread: the OBS source list changes the row's
--- text on the thread of whoever renamed, and outside the UI that leaves old names on
--- screen or crashes OBS. The timer runs on another thread, so it only stores here the
--- marks to apply and asks OBS to save; OBS calls script_save on the UI thread, and that
--- is where the names change. (Each changed name would make OBS save the collection
--- anyway.)
-local pending_marks = nil   -- { [name] = mark } or nil
+    -- Is `now` (what the check sees in Program, in each script's own form) different from
+    -- the last time? If not, insists on the request OBS may not have served yet.
+    function trail.changed(now)
+        if now ~= seen then return true end
+        if requested then obs.obs_frontend_save() end   -- does not wait
+        return false
+    end
 
-local function request_marks(marks)
-    pending_marks = marks or pending_marks
-    if pending_marks then obs.obs_frontend_save() end   -- does not wait
+    -- End of a check that saw `now`: requests `marks` (nil: no name to change)
+    function trail.request(now, marks)
+        seen, requested = now, marks or requested
+        if marks then obs.obs_frontend_save() end   -- does not wait
+    end
+
+    -- The requested marks, which leave the queue, or nil
+    function trail.take()
+        local marks = requested
+        requested = nil
+        return marks
+    end
+
+    -- Drops the request: the names are about to change, and the next check starts over
+    function trail.cancel() requested, seen = nil, nil end
 end
 
 local function draw_trail_option(option)
@@ -1261,8 +1294,8 @@ local function apply_common_config(settings, hotkeys)
     fix_list(settings)
     cfg.trail = obs.obs_data_get_bool(settings, TRAIL_KEY)
     cfg.name_format = obs.obs_data_get_string(settings, FORMAT_KEY)
-    if not cfg.trail then trails = {} end
-    in_program = nil   -- the list or the options may have changed
+    if not cfg.trail then trail.clear() end
+    trail.recheck()   -- the list or the options may have changed
 end
 
 -- true while switching collections and when closing OBS: the scenes come and go, and the
@@ -1544,6 +1577,36 @@ local function used_elsewhere(item_src, scene_name_)
     return sources_in_use(scene_name_)[obs.obs_source_get_name(item_src)] == true
 end
 
+-- The created scenes of the sequence, to delete: returns their names (a list), the same as
+-- { [name] = true } and the reason why they cannot be deleted, or nil.
+-- `generating`: to create them again. Then a scene made by hand with the same prefix (e.g.
+-- "Talk 2025") blocks the whole sequence; when only deleting, it just stays.
+local function check_removal(seq, base, generating)
+    local names, going, foreign, live = {}, {}, {}, false
+    local on_air = program_scene_name()
+    for _, c in ipairs(sequence_scenes(seq, base)) do
+        if c.ours then
+            names[#names + 1] = c.name
+            going[c.name] = true
+        elseif generating then
+            foreign[#foreign + 1] = c.name
+        end
+        if c.name == on_air and (c.ours or generating) then live = true end
+    end
+    -- A created scene may be inside another one, even on air: it would vanish from there
+    local used, where = find_use(going, going)
+    local refusal
+    if live then
+        refusal = (generating and MSG.on_air or MSG.on_air_delete):format(on_air)
+    elseif #foreign > 0 then
+        table.sort(foreign)
+        refusal = MSG.foreign_scenes:format(table.concat(foreign, ", "))
+    elseif used then
+        refusal = MSG.scene_inside:format(used, where)
+    end
+    return names, going, refusal
+end
+
 local function remove_scenes(names)
     for _, name in ipairs(names) do
         local item_src = scene_item_source(name)   -- found before deleting the scene
@@ -1738,27 +1801,8 @@ local function check_sequence(seq, base_scene)
     seq.width = ref.width
     local list, base = list_files(ref.file, ref.kind), base_of(seq)
 
-    local on_air = program_scene_name()
-    if sequence_entry(seq, base, on_air) then fail(MSG.on_air:format(on_air)) end
-
-    -- Only deletes scenes created by this script: a scene made by hand with the same
-    -- prefix (e.g. "Talk 2025") blocks the whole sequence.
-    local old, foreign, going = {}, {}, {}
-    for _, c in ipairs(sequence_scenes(seq, base)) do
-        if c.ours then
-            old[#old + 1] = c.name
-            going[c.name] = true
-        else
-            foreign[#foreign + 1] = c.name
-        end
-    end
-    if #foreign > 0 then
-        table.sort(foreign)
-        fail(MSG.foreign_scenes:format(table.concat(foreign, ", ")))
-    end
-    -- A created scene may be inside another one, even on air: it would vanish from there
-    local used, where = find_use(going, going)
-    if used then fail(MSG.scene_inside:format(used, where)) end
+    local old, going, refusal = check_removal(seq, base, true)
+    if refusal then fail(refusal) end
 
     local names = { with_description(base.given, list.descriptions[1]) }
     for n = 2, #list.files do
@@ -1775,7 +1819,7 @@ local function show_base_name(seq, base_src, name)
     local old = show_name(base_src, name)
     if name == old then return end
     rename_in_list(config, old, name)
-    rename_in_trails(old, name)
+    trail.rename(old, name)
     seq.base_scene = name
 end
 
@@ -1792,7 +1836,7 @@ end
 -- in the preview.
 local function recreate_scenes(seq, base_src, base_scene, plan)
     remove_scenes(plan.old)
-    trails[seq.base_scene] = nil   -- the items may have changed
+    trail.forget(seq.base_scene)   -- the items may have changed
     show_base_name(seq, base_src, plan.names[1])
     local data = { base_uuid = obs.obs_source_get_uuid(base_src),
                    base_given = given_name(base_src), base_shown = seq.base_scene }
@@ -1828,7 +1872,6 @@ end
 -- Trail: marks on the last scenes shown
 -- --------------------------------------------------------------------------
 
--- in_program: name of the scene already checked (false = trail off)
 local marked = {}         -- { [name] = mark } of the scenes marked now
 
 -- Base scene of the sequence the scene belongs to, or nil. `name` comes without a
@@ -1865,26 +1908,17 @@ end
 
 local function check_trails()
     if paused then return end
-    local current = cfg.trail and unmarked(program_scene_name())
-    if current == in_program then   -- nothing changed
-        request_marks()             -- insists, if OBS has not served the last request yet
-        return
-    end
+    local current = cfg.trail and unmarked(program_scene_name())   -- false = trail off
+    if not trail.changed(current) then return end
 
     local marks = {}
     if current then
-        local seq = sequence_of_scene(current)
-        if seq then   -- only the last sequence shown keeps its trail
-            trails = { [seq] = trails[seq] }
-            add_to_trail(seq, current)
-        end
-        marks = trail_marks({ [current] = true })
+        marks = trail.show({ current }, { [current] = sequence_of_scene(current) })
         for name in pairs(marks) do
             if not sequence_of_scene(name) then marks[name] = nil end   -- left the list
         end
     end
-    if next(marks) or next(marked) then request_marks(marks) end
-    in_program = current
+    trail.request(current, (next(marks) or next(marked)) and marks or nil)
 end
 
 -- Removes from `marks` the base scenes without any generated scene: with no
@@ -1903,13 +1937,12 @@ end
 -- Removes the marks of all scenes of the sequences, including the ones saved in the
 -- collection (only on the UI thread); the next check puts back the ones that apply
 local function clear_marks()
-    pending_marks = nil
+    trail.cancel()
     apply_marks({})
     for _, name in ipairs(scene_names()) do
         local clean = unmarked(name)
         if clean ~= name and sequence_of_scene(clean, name) then set_mark(clean, "", name) end
     end
-    in_program = nil
 end
 
 -- --------------------------------------------------------------------------
@@ -2006,24 +2039,13 @@ local function delete_created(seqs, quiet)
     seqs = seqs or cfg.sequences
     clear_marks()
     local preview = note_preview(seqs)
-    local on_air = program_scene_name()
     for _, seq in ipairs(seqs) do
-        local names, going, blocked = {}, {}, false
-        for _, c in ipairs(sequence_scenes(seq)) do
-            if c.ours then
-                names[#names + 1] = c.name
-                going[c.name] = true
-                if c.name == on_air then blocked = true end
-            end
-        end
-        local used, where = find_use(going, going)
-        if blocked then
-            log(obs.LOG_ERROR, seq.base_scene, MSG.on_air_delete:format(on_air))
-        elseif used then
-            log(obs.LOG_ERROR, seq.base_scene, MSG.scene_inside:format(used, where))
+        local names, _, refusal = check_removal(seq, base_of(seq), false)
+        if refusal then
+            log(obs.LOG_ERROR, seq.base_scene, refusal)
         else
             remove_scenes(names)
-            trails[seq.base_scene] = nil
+            trail.forget(seq.base_scene)
             restore_base_name(seq)
             if #names > 0 or not quiet then
                 log(obs.LOG_INFO, seq.base_scene, MSG.deleted:format(#names))
@@ -2075,7 +2097,7 @@ local HOTKEYS = {   -- the names never change
     { key = "delete_all_hotkey", name = "sequence_to_scenes.delete_all",
       action = requests("delete", true), text = "delete_all_hotkey" },
     { key = "clear_trail_hotkey", name = "sequence_to_scenes.clear_trail",
-      action = clear_trail, text = "clear_hotkey" },
+      action = trail.clear, text = "clear_hotkey" },
 }
 
 -- --------------------------------------------------------------------------
@@ -2085,11 +2107,12 @@ local HOTKEYS = {   -- the names never change
 local function on_event(event)
     if is_leaving_collection(event) then
         paused = true    -- OBS is about to remove all scenes
-        trails, marked, pending_marks, in_program = {}, {}, nil, nil
-        pending_action = nil
+        trail.clear()
+        trail.cancel()
+        marked, pending_action = {}, nil
     elseif is_collection_ready(event) then
         paused = false
-        trails = {}
+        trail.clear()
         clear_marks()   -- the ones saved in the collection
     end
 end
@@ -2127,7 +2150,7 @@ local function rename_created(name, target, item_src)
     local scene = obs.obs_get_source_by_name(name)
     if scene then
         obs.obs_source_set_name(scene, target)
-        rename_in_trails(name, target)
+        trail.rename(name, target)
         obs.obs_source_release(scene)
     end
     local suffix = obs.obs_source_get_name(item_src):sub(#name + 1)
@@ -2135,12 +2158,10 @@ local function rename_created(name, target, item_src)
     return true
 end
 
--- The base scene, called `old_given` by the user, was renamed: scenes 02, 03, ... (and
--- their items) with its name in theirs follow it, except the ones the user renamed.
-local function rename_derived(old_given, new)
-    local seq = { base_scene = new }
-    local base = base_of(seq)
-    local old_prefix, new_prefix = prefix_of(old_given), base.prefix
+-- The prefix of the sequence changed: { [name] = new name } of the created scenes that
+-- follow it, which are the ones with the old prefix in their names, except those the user
+-- renamed. `entries`: see sequence_entry.
+local function names_with_prefix(entries, old_prefix, new_prefix)
     local numbered = "^" .. escape_pattern(old_prefix) .. "(%d.*)$"
     local unnumbered = "^" .. escape_pattern(unnumbered_prefix(old_prefix)) .. "(.+)$"
     local function renamed_along(name)
@@ -2151,19 +2172,33 @@ local function rename_derived(old_given, new)
         rest = name:match(unnumbered)
         return rest and dot .. unnumbered_prefix(new_prefix) .. rest
     end
-    base.prefix = old_prefix   -- to find the ones without notes
-    for _, c in ipairs(sequence_scenes(seq, base)) do
+    local names = {}
+    for _, c in ipairs(entries) do
+        local by_user = c.ours and c.data.uuid ~= "" and c.data.name ~= c.name
+        local target = c.ours and not by_user and renamed_along(c.name)
+        if target and target ~= c.name then names[c.name] = target end
+    end
+    return names
+end
+
+-- The base scene, called `old_given` by the user, was renamed: scenes 02, 03, ... (and
+-- their items) follow it (see names_with_prefix).
+local function rename_derived(old_given, new)
+    local seq, old_prefix = { base_scene = new }, prefix_of(old_given)
+    local base = base_of(seq)
+    -- The scenes without notes are found by the old prefix
+    local entries = sequence_scenes(seq, { given = base.given, uuid = base.uuid,
+                                           prefix = old_prefix })
+    local names = names_with_prefix(entries, old_prefix, base.prefix)
+    for _, c in ipairs(entries) do
         local item_src = c.ours and scene_item_source(c.name)   -- a scene made by hand stays
         if item_src then
-            local noted = c.data.uuid ~= ""
-            local by_user = noted and c.data.name ~= c.name
-            local target = not by_user and renamed_along(c.name)
-            if target == c.name then target = nil end
+            local target = names[c.name]
             local done = target and rename_created(c.name, target, item_src)
             if target and not done then
                 log(obs.LOG_WARNING, new, MSG.not_renamed:format(c.name, target))
             end
-            if noted then
+            if c.data.uuid ~= "" then
                 set_private(item_src, { [DATA.base_given] = base.given, [DATA.base_shown] = new,
                                         [DATA.name] = done and target or c.data.name })
             end
@@ -2178,11 +2213,12 @@ local function on_rename(cd)
     local old, new = rename_names(cd)
     if not old or not new or old == new then return end   -- only the mark changed
     if marked[old] then   -- the next check fixes the mark of the new name
-        marked[new], marked[old], in_program = marked[old], nil, nil
+        marked[new], marked[old] = marked[old], nil
+        trail.recheck()
     end
 
     local ok, err = pcall(function()
-        rename_in_trails(old, new)   -- a created scene stays in its sequence
+        trail.rename(old, new)   -- a created scene stays in its sequence
         if not rename_in_list(config, old, new) then return end
         clear_marks()   -- the sequence's scenes are found by the name without the mark
         local src = find_source(new)
@@ -2252,7 +2288,7 @@ function script_properties()
     obs.obs_properties_add_button(props, "generate", label("generate", "generate_button"),
         function(ps) generate() update_warning(ps, config) return true end)
     obs.obs_properties_add_button(props, "clear_trail", label("clear_trail", "clear_button"),
-        function() clear_trail() return false end)
+        function() trail.clear() return false end)
     obs.obs_properties_add_button(props, "delete", label("delete", "delete_button"),
         function(ps) delete_created() update_warning(ps, config) return true end)
     return props
@@ -2281,11 +2317,11 @@ function script_save(settings)
     save_hotkeys(settings, HOTKEYS)
     local action, all = take_action()
     if action and not paused then run_action(action, all) end
-    if paused or not pending_marks then return end
-    local marks = pending_marks
-    pending_marks = nil
-    skip_lonely_bases(marks)
-    apply_marks(marks)
+    local marks = not paused and trail.take()
+    if marks then
+        skip_lonely_bases(marks)
+        apply_marks(marks)
+    end
 end
 
 function script_update(settings)
